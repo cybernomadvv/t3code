@@ -18,6 +18,7 @@ import { SurfaceIcon, surfaceTitle } from "../RightPanelTabs";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { useThreadPreviewState } from "~/previewStateStore";
@@ -27,6 +28,10 @@ import { useProjectIconFallbacks } from "~/state/projects";
 import { useThreadTitle } from "~/state/threadTitles";
 import { textDirection } from "~/textDirection";
 import { hasContent, type Pane, type WorkspaceTab } from "./workspaceTabsStore";
+
+function revealTab(element: HTMLDivElement | null) {
+  element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
 
 export function TabLabel({
   tab,
@@ -136,9 +141,7 @@ export function TabLabel({
     );
   return (
     <div
-      ref={(element) => {
-        if (active && element) element.scrollIntoView({ block: "nearest", inline: "nearest" });
-      }}
+      ref={active ? revealTab : null}
       data-workspace-tab={tab.id}
       className={cn(
         "group flex h-7 max-w-52 min-w-20 items-center gap-1 rounded-md border px-1.5 text-xs transition-colors",
@@ -185,7 +188,8 @@ export function Tab({
   const { listeners, setNodeRef, isDragging } = useDraggable({ id: tab.id, data: { tab } });
   const active = pane.selected === tab.id;
   const index = pane.tabs.indexOf(tab);
-  const close = () => onClose([tab.id]);
+  const activate = useStableCallback(onActivate);
+  const close = useStableCallback(() => onClose([tab.id]));
   return (
     <div
       ref={setNodeRef}
@@ -208,7 +212,7 @@ export function Tab({
         setMenu({ x: event.clientX, y: event.clientY });
       }}
     >
-      <TabLabel tab={tab} active={active} onActivate={onActivate}>
+      <TabLabel tab={tab} active={active} onActivate={activate}>
         <button
           type="button"
           className={cn(

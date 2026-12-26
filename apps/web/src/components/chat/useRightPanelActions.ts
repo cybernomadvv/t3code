@@ -53,6 +53,9 @@ interface RightPanelActionsInput {
   readonly activeRightPanelSurface: RightPanelSurface | null;
   readonly serverSettings: ServerSettings | null;
   readonly pullRequestPanelTarget: ReturnType<typeof threadPullRequestPanelTarget> | null;
+  readonly splitActions?:
+    | { toggleDetails: () => void; toggleMaximized: () => void; claimPanel: () => boolean }
+    | undefined;
   readonly threadPanelPresentation: ThreadPanelPresentation;
   readonly isServerThread: boolean;
   /** A side chat pane; the main view already answers preview bus actions. */
@@ -271,7 +274,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
   const toggleRightPanel = () => {
-    if (!activeThreadRef) return;
+    if (!activeThreadRef || input.splitActions?.claimPanel()) return;
     if (rightPanelOpen) {
       closePreviewPanel();
       return;
@@ -282,6 +285,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
   const toggleThreadPanel = () => {
+    if (input.splitActions) return input.splitActions.toggleDetails();
     if (!activeThreadRef) return;
     const store = useRightPanelStore.getState();
     if (threadPanelPresentation === "inline") {
@@ -298,6 +302,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const toggleRightPanelMaximized = () => {
+    if (input.splitActions) return input.splitActions.toggleMaximized();
     if (!activeThreadRef) return;
     if (!rightPanelOpen) {
       // A closed panel opens straight into maximized.

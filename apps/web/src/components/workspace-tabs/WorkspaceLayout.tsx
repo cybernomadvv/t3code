@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 import { useState, type ReactNode } from "react";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { replaceNode, type Layout, type Pane, type Split } from "./workspaceTabsStore";
@@ -54,28 +55,34 @@ function box(rect: Rect) {
 export function WorkspaceLayout({
   root,
   onChange,
-  renderPane,
+  contents,
+  maximized,
 }: {
   root: Layout;
+  maximized: string | null;
   onChange: (next: Layout) => void;
-  renderPane: (pane: Pane) => ReactNode;
+  contents: ReadonlyMap<Pane, ReactNode>;
 }) {
   const gt = useGT();
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [resizing, setResizing] = useState(false);
-  const observe = (element: HTMLDivElement | null) => {
+  const observe = useStableCallback((element: HTMLDivElement | null) => {
     if (!element) return;
     return observeResize(element, ([entry]) => {
-      if (entry) setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      setSize((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height },
+      );
     });
-  };
+  });
   const items = frames(root, { x: 0, y: 0, width: 1, height: 1 }, "", size.width, size.height);
   const transition =
     !resizing &&
     "motion-safe:transition-[left,top,width,height,opacity,scale] motion-safe:duration-200 motion-safe:ease-out";
   return (
     <div
-      ref={observe}
+      ref={root.kind === "split" ? observe : null}
       className={cn(
         "relative min-h-0 min-w-0 flex-1 overflow-hidden bg-background",
         resizing && "select-none [&_iframe]:pointer-events-none",
@@ -86,18 +93,26 @@ export function WorkspaceLayout({
           return (
             <div
               key={node.id}
-              style={box(rect)}
+              inert={!!maximized && maximized !== node.id}
+              data-workspace-expanded={maximized === node.id || undefined}
+              data-workspace-left={(!rect.x && !rect.y) || maximized === node.id || undefined}
+              data-workspace-right={
+                (!rect.y && rect.x + rect.width >= 0.99999) || maximized === node.id || undefined
+              }
+              style={maximized === node.id ? box({ x: 0, y: 0, width: 1, height: 1 }) : box(rect)}
               className={cn(
                 "absolute flex min-h-0 min-w-0 flex-col overflow-hidden",
+                maximized && maximized !== node.id && "invisible pointer-events-none",
                 transition,
                 root.kind === "split" &&
                   !resizing &&
                   "motion-safe:starting:scale-95 motion-safe:starting:opacity-0",
               )}
             >
-              {renderPane(node)}
+              {contents.get(node)}
             </div>
           );
+        if (maximized) return null;
         const horizontal = node.axis === "x";
         const length = horizontal ? rect.width * size.width : rect.height * size.height;
         const ratio = clampRatio(node, length, node.ratio);

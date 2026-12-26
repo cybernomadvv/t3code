@@ -61,7 +61,14 @@ import {
   readVoiceRecording,
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { useRightPanelStore, selectThreadRightPanelState } from "~/rightPanelStore";
+import { selectThreadTerminalUiState, useTerminalUiStateStore } from "~/terminalUiStateStore";
+import {
+  emptyWorkspace,
+  place,
+  saveWorkspace,
+  workspaceTab,
+} from "./workspace-tabs/workspaceTabsStore";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -1794,4 +1801,90 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
     expect(document.querySelector('[data-mobile="true"][data-open]')).not.toBeNull(),
   );
   await expect.element(search).not.toBeInTheDocument();
+});
+
+it("targets the clicked split pane and restores its layout", async () => {
+  await import("~/index.css");
+  const a = threadWithHistory("pane-a", 1);
+  const b = threadWithHistory("pane-b", 1);
+  using _environment = installFakeEnvironment([a, b]);
+  const left = scopeThreadRef(ENVIRONMENT_ID, a.id);
+  const right = scopeThreadRef(ENVIRONMENT_ID, b.id);
+  const initial = place(emptyWorkspace(), workspaceTab(left), "0", "center");
+  saveWorkspace(place(initial, workspaceTab(right), "0", "right"));
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${b.id}`);
+  const controls = () =>
+    document.querySelectorAll<HTMLButtonElement>(
+      "[data-workspace-tab-bar] [data-thread-panel-toggle] button",
+    );
+  await expect.poll(() => controls().length).toBe(2);
+  const sidebar = page.getByRole("button", { name: "Toggle main sidebar" }).first();
+  if (document.querySelector('[data-sidebar-state="expanded"]')) await sidebar.click();
+  await expect
+    .poll(() => document.querySelector('[data-sidebar-state="collapsed"]') !== null)
+    .toBe(true);
+  await expect
+    .poll(() => {
+      const button = document
+        .querySelector("[data-sidebar-control] button")!
+        .getBoundingClientRect();
+      const tab = document.querySelector("[data-workspace-tab]")!.getBoundingClientRect();
+      return button.width > 0 && tab.width > 0 && tab.left >= button.right;
+    })
+    .toBe(true);
+  const open = async () => {
+    await page.elementLocator(controls()[0]!).click();
+    await expect.poll(() => document.querySelectorAll("[data-pane-actions] button").length).toBe(2);
+  };
+  await open();
+  await page.getByRole("button", { name: "Maximize panel" }).click();
+  await expect
+    .poll(() =>
+      document
+        .querySelector("[data-workspace-expanded] [data-workspace-pane]")
+        ?.getAttribute("data-workspace-pane"),
+    )
+    .toBe("0");
+  await open();
+  await page.getByRole("button", { name: "Restore panel size" }).click();
+  await expect.poll(() => document.querySelector("[data-workspace-expanded]")).toBeNull();
+  await open();
+  await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
+  const terminals = () => useTerminalUiStateStore.getState().terminalUiStateByThreadKey;
+  await expect.poll(() => selectThreadTerminalUiState(terminals(), left).terminalOpen).toBe(true);
+  expect(selectThreadTerminalUiState(terminals(), right).terminalOpen).toBe(false);
+  await open();
+  await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
+  const toggles = document.querySelectorAll<HTMLButtonElement>(
+    "[data-workspace-tab-bar] [data-right-panel-toggle]",
+  );
+  expect(toggles).toHaveLength(2);
+  await page.elementLocator(toggles[0]!).click();
+  const state = () => useRightPanelStore.getState().byThreadKey;
+  await expect.poll(() => selectThreadRightPanelState(state(), left).isOpen).toBe(true);
+  expect(selectThreadRightPanelState(state(), right).isOpen).toBe(false);
+});
+
+it("keeps the details trigger on a detached Markdown pane", async () => {
+  await import("~/index.css");
+  const a = threadWithHistory("pane-note", 1);
+  using _environment = installFakeEnvironment([a]);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, a.id);
+  const panels = useRightPanelStore.getState();
+  panels.openPluginSurface(ref, "markdown-editor", "markdown");
+  panels.close(ref);
+  const initial = place(emptyWorkspace(), workspaceTab(ref), "0", "center");
+  saveWorkspace(place(initial, workspaceTab(ref, "plugin:markdown-editor:markdown"), "0", "right"));
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${a.id}`);
+  const button = () =>
+    document.querySelector<HTMLButtonElement>(
+      '[data-workspace-pane="1"] [data-thread-panel-toggle] button',
+    );
+  await expect.poll(() => !!button()).toBe(true);
+  await page.elementLocator(button()!).click();
+  await expect.poll(() => document.querySelectorAll("[data-pane-actions] button").length).toBe(2);
+  await page.getByRole("button", { name: "Maximize panel" }).click();
+  await expect
+    .poll(() => !!document.querySelector('[data-workspace-expanded] [data-workspace-pane="1"]'))
+    .toBe(true);
 });

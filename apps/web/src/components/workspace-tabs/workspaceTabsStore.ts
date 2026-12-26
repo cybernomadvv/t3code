@@ -79,7 +79,10 @@ export function replaceNode(root: Layout, node: Layout, next: Layout | null): La
   return first === root.first && second === root.second ? root : { ...root, first, second };
 }
 export function focus(state: Workspace, pane: Pane, tab?: WorkspaceTab): Workspace {
-  const next = tab ? { ...pane, selected: tab.id, temporary: null } : pane;
+  if (!tab || (pane.selected === tab.id && !pane.temporary)) {
+    return state.active === pane.id ? state : { ...state, active: pane.id };
+  }
+  const next = { ...pane, selected: tab.id, temporary: null };
   return { active: pane.id, root: replaceNode(state.root, pane, next)! };
 }
 export function followRoute(

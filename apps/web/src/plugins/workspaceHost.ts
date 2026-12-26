@@ -49,7 +49,17 @@ export function trackPanelDrag(event: Event, ref: ScopedThreadRef, surfaceId: st
   };
 }
 
+export interface SplitControls {
+  readonly slot: HTMLDivElement | null;
+  readonly maximized: boolean;
+  readonly toggleMaximized: () => void;
+  readonly ownsPanel: boolean;
+  readonly ownsTerminal: boolean;
+  readonly claim: (area: "panel" | "terminal") => void;
+}
+
 export const WorkspacePanelContext = createContext<{
   readonly surfaceId: string | null;
+  readonly split: SplitControls | null;
   readonly docked: (state: ThreadRightPanelState) => ThreadRightPanelState;
 } | null>(null);

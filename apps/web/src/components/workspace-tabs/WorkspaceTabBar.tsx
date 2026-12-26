@@ -28,6 +28,7 @@ import { cn } from "~/lib/utils";
 import {
   registerWorkspaceDrag,
   WorkspacePanelContext,
+  type SplitControls,
   type Point,
   type WorkspaceDrag,
 } from "~/plugins/workspaceHost";
@@ -122,6 +123,47 @@ function panelIds(tabs: WorkspaceTab[], key: string | null) {
     tab.surfaceId && scopedThreadKey(tab.ref) === key ? [tab.surfaceId] : [],
   );
 }
+const noDetached: readonly string[] = [];
+function PaneSlot({
+  id,
+  register,
+  activate,
+}: {
+  id: string;
+  register: (id: string, element: HTMLDivElement | null) => void;
+  activate: () => void;
+}) {
+  const attach = useStableCallback((element: HTMLDivElement | null) => register(id, element));
+  return (
+    <div
+      ref={attach}
+      onPointerDownCapture={activate}
+      className="flex h-full shrink-0 items-center"
+    />
+  );
+}
+function PaneContent({
+  pane,
+  hidden,
+  active,
+  ids,
+  split,
+}: {
+  split: SplitControls | null;
+  pane: Pane;
+  hidden: boolean;
+  active: boolean;
+  ids: readonly string[];
+}) {
+  const view = paneTarget(pane);
+  const surfaceId = selection(pane)?.surfaceId ?? null;
+  if (!view) return null;
+  return (
+    <WorkspacePanelContext value={{ surfaceId, split, docked: (panel) => dockedPanel(panel, ids) }}>
+      <ThreadRouteView target={view} background={hidden} inactive={!active || !!surfaceId} />
+    </WorkspacePanelContext>
+  );
+}
 function DropPreview({ zone }: { zone: Zone | null }) {
   const gt = useGT();
   return (
@@ -191,6 +233,14 @@ export function WorkspaceTabBar({
     setState(followRoute(state, target, eligible, surfaceKey));
   }
   const panes = leaves(state.root);
+  const [zoom, setZoom] = useState<string | null>(null);
+  const maximized = panes.length > 1 && zoom === state.active ? zoom : null;
+  if (zoom !== maximized) setZoom(null);
+  const [slots, setSlots] = useState<Record<string, HTMLDivElement | null>>({});
+  const registerSlot = useStableCallback((id: string, element: HTMLDivElement | null) => {
+    setSlots((prev) => (prev[id] === element ? prev : { ...prev, [id]: element }));
+  });
+  const [ownersByArea, setOwnersByArea] = useState<Record<string, string>>({});
   const tabs = panes.flatMap((item) => item.tabs);
   const detached = tabs.filter((tab) => tab.surfaceId !== null);
   const closeRegistry = useRef(new Map<string, (ids: Set<string>) => void>());
@@ -325,14 +375,39 @@ export function WorkspaceTabBar({
   );
   const renderPane = (pane: Pane) => {
     const active = pane.id === state.active;
-    const view = paneTarget(pane);
     const ref = paneRef(pane);
-    const surfaceId = selection(pane)?.surfaceId ?? null;
-    const ids = panelIds(detached, ref && scopedThreadKey(ref));
+    const ids = detached.length ? panelIds(detached, ref && scopedThreadKey(ref)) : noDetached;
     const preview = landing && landing !== "panel" && landing.pane === pane.id ? landing : null;
     const switchTo = () => {
       if (!active) commit(focus(state, pane));
     };
+    const key = ref && scopedThreadKey(ref);
+    const siblings = panes.filter((item) => {
+      const other = paneRef(item);
+      return other && scopedThreadKey(other) === key;
+    });
+    const owns = (area: string) => {
+      const preferred = ownersByArea[`${key}:${area}`];
+      const owner =
+        siblings.find((item) => item.id === preferred) ??
+        siblings.find((item) => !selection(item)?.surfaceId) ??
+        siblings[0];
+      return !owner || owner.id === pane.id;
+    };
+    const split: SplitControls | null =
+      panes.length > 1
+        ? {
+            slot: slots[pane.id] ?? null,
+            maximized: maximized === pane.id,
+            toggleMaximized: () => {
+              switchTo();
+              setZoom(maximized === pane.id ? null : pane.id);
+            },
+            ownsPanel: owns("panel"),
+            ownsTerminal: owns("terminal"),
+            claim: (area) => setOwnersByArea((prev) => ({ ...prev, [`${key}:${area}`]: pane.id })),
+          }
+        : null;
     const newThread = () => {
       setState(focus(state, pane));
       const owner = ref && readThreadShell(ref);
@@ -367,6 +442,7 @@ export function WorkspaceTabBar({
           <div
             data-workspace-tab-bar=""
             className={cn(
+              "[[data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_[data-workspace-left]_&]:pl-(--workspace-titlebar-content-left) [[data-sidebar-drag-state=collapsed]_[data-workspace-left]_&]:pl-(--workspace-titlebar-content-left) max-md:[[data-workspace-left]_&]:pl-(--workspace-titlebar-content-left) wco:[[data-workspace-right]_&]:pr-(--workspace-native-controls-inset)",
               "flex h-9 shrink-0 items-center gap-1 border-b bg-muted/20 px-2 [-webkit-app-region:no-drag]",
               active && "bg-muted/50",
               panes.length === 1 && "not-has-[[data-workspace-tab]]:hidden",
@@ -378,7 +454,10 @@ export function WorkspaceTabBar({
                   key={tab.id}
                   tab={tab}
                   pane={pane}
-                  onActivate={() => commit(focus(state, pane, tab))}
+                  onActivate={() => {
+                    const next = focus(state, pane, tab);
+                    if (next !== state) commit(next);
+                  }}
                   onClose={close}
                   over={preview?.over === tab.id}
                 />
@@ -400,6 +479,7 @@ export function WorkspaceTabBar({
               <TooltipPopup side="bottom">{gt`New thread`}</TooltipPopup>
             </Tooltip>
             <div className="h-full flex-1" onPointerDown={switchTo} />
+            {split ? <PaneSlot id={pane.id} register={registerSlot} activate={switchTo} /> : null}
           </div>
         ) : null}
         <div
@@ -410,17 +490,13 @@ export function WorkspaceTabBar({
           }}
           className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden [&>main]:h-full!"
         >
-          {view ? (
-            <WorkspacePanelContext
-              value={{ surfaceId, docked: (panel) => dockedPanel(panel, ids) }}
-            >
-              <ThreadRouteView
-                target={view}
-                background={hidden}
-                inactive={!active || !!surfaceId}
-              />
-            </WorkspacePanelContext>
-          ) : null}
+          <PaneContent
+            pane={pane}
+            split={split}
+            hidden={hidden || (!!maximized && !active)}
+            active={active}
+            ids={ids}
+          />
         </div>
         <DropPreview zone={preview && !preview.over ? preview.zone : null} />
       </section>
@@ -445,8 +521,9 @@ export function WorkspaceTabBar({
       ))}
       <WorkspaceLayout
         root={state.root}
+        maximized={maximized}
         onChange={(root) => setState({ ...state, root })}
-        renderPane={renderPane}
+        contents={new Map(panes.map((pane) => [pane, renderPane(pane)]))}
       />
       {dragging?.surfaceId ? (
         <div

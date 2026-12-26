@@ -27,6 +27,17 @@ const d = thread("d");
 const initial = place(emptyWorkspace(), a, "0", "center");
 
 describe("workspace tabs", () => {
+  it("reuses the layout on route acknowledgement and focus-only changes", () => {
+    const split = place(initial, b, "0", "right");
+    const selected = focus(split, leaves(split.root)[0]!, a);
+    expect(selected.active).toBe("0");
+    expect(selected.root).toBe(split.root);
+    expect(followRoute(selected, { kind: "server", threadRef: a.ref }, true)).toBe(selected);
+    const file = workspaceTab(a.ref, "file");
+    const opened = place(selected, file, "0", "center");
+    expect(followRoute(opened, { kind: "server", threadRef: a.ref }, true, file.id)).toBe(opened);
+    expect(selection(activePane(focus(opened, activePane(opened), a)))).toBe(a);
+  });
   it("never opens a draft, empty server thread or placeholder title as a tab, then follows the first message", () => {
     const empty = {
       title: "Renamed",
