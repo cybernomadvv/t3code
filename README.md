@@ -1,3 +1,58 @@
+> [!NOTE]
+> **Custom Fork (`custom/main`) — 热插拔插件化增强版**
+>
+> 本仓库基于官方 [pingdotgg/t3code](https://github.com/pingdotgg/t3code) 进行轻量化扩展维护：`main` 分支保持与官方上游纯净同步，所有自定义功能均以**热插拔插件架构**维护在 `custom/main` 分支，最小化对官方核心源码的侵入。
+
+## Custom Fork 新增功能（`custom/main`）
+
+### 1. 轻量插件宿主与热插拔管理（Settings → Extensions）
+
+- **最小侵入插槽系统**：在官方宿主中仅预留通用插槽（`sidebar.left`、`workspace.top`、`workspace.overlay`、`settings.panel`）与通用右侧栏面板类型 `kind: "plugin"`。
+- **运行时免重启启停**：在 **Settings → Extensions** 中可随时热启用 / 热禁用任意插件，禁用时自动清理监听器并保留插件数据。
+- **故障隔离与安全模式**：每个插件包裹独立 `PluginErrorBoundary`，异常时自动降级回原生界面；支持 `?safeMode=1` 或设置页一键开启安全模式。
+
+### 2. 1~4 格可拖动分屏工作区（`workspace-tabs` 插件）
+
+- **自由二叉树分屏**：支持 1、2、3、4 格任意横纵嵌套分屏，所有分隔线支持拖拽平滑调整尺寸；关闭某格最后一个标签自动折叠释放空间。
+- **多源双向拖拽与五区落点预览**：
+  - 从左侧边栏拖出任意已有会话（Thread / 子代理）拖入主分屏；
+  - 从右侧边栏（Right Panel）拖出任意标签页（Markdown 编辑器、文件、Diff、终端、子代理等）拖入主分屏，并支持拖回 Right Panel；
+  - 主分屏格内拖拽排序、格间互拖重组；满 4 格时自动降级为「加入到目标格标签栏」。
+- **与原生会话显示一致**：实时同步项目图标、会话标题、运行/未读状态与完整面包屑提示；草稿（Draft）与 `New Thread` 不进入标签栏，无真实会话或全部关闭后自动隐藏标签栏。
+
+### 3. Markdown 编辑器（`markdown-editor` 插件）
+
+- **双入口**：支持从左侧边栏快捷打开（会话页直接开关右侧栏 Markdown 标签页，非会话页进入独立 `/notes` 页面）或从右侧栏 `+` 菜单新建。
+- **多笔记拖动分页**：支持新建、双击或右键重命名、`@dnd-kit/sortable` 水平拖动排序、复制、关闭/关闭其他/关闭右侧。
+- **编辑 / 分屏 / 实时预览**：内置常用 Markdown 工具栏，预览复用 T3 原生 `ChatMarkdown`（支持代码高亮、表格、Mermaid、交互式勾选任务列表）。
+- **自定义保存路径与本地写入**：右键笔记标签或点击底部路径栏可自定义保存目录（支持桌面端原生文件夹选择），并直接通过 `projects.writeFile` 将 `<自定义名称>.md` 写入本地磁盘。
+
+### 4. 本地构建与部署到本机 T3 Code 桌面端
+
+```bash
+# 1. 构建前端产物
+corepack pnpm --filter @t3tools/web build
+
+# 2. 将 apps/web/dist 同步到本地自定义前端目录（如 ~/.t3-custom/frontend，可排除 *.map）
+# 3. 在 ~/.t3/userdata/desktop-settings.json 中配置：
+#    "customFrontend": { "directory": "C:\\Users\\<User>\\.t3-custom\\frontend" }
+# 重启 T3 Code 即可生效，且官方安装包 server.asar / app.asar 保持原样，可随时一键回退内置前端。
+```
+
+### 5. 同步官方上游更新
+
+```bash
+git checkout main
+git fetch upstream
+git merge --ff-only upstream/main
+git push origin main
+
+git checkout custom/main
+git merge main   # 或 git rebase main
+```
+
+---
+
 <p align="center">
   <a href="https://t3.codes">
     <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
