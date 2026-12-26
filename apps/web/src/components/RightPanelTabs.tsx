@@ -7,7 +7,7 @@ import {
   preloadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
 import type { MessageResolver } from "../i18n/messages";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -103,6 +103,7 @@ import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
+import { trackPanelDrag } from "~/plugins/workspaceHost";
 import { useTheme } from "~/hooks/useTheme";
 import { useDeviceState } from "~/state/device";
 import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
@@ -670,7 +671,7 @@ function RightPanelEmptyState(props: {
   );
 }
 
-function surfaceTitle(
+export function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
@@ -757,7 +758,7 @@ function previewFaviconOf(
   return { url, capturedUrl };
 }
 
-function SurfaceIcon({
+export function SurfaceIcon({
   surface,
   previewUrl,
   previewCapturedUrl,
@@ -1020,6 +1021,7 @@ function tabSortingStrategy(selectionStart: number, selectionLength: number): So
 }
 
 function SortableTabList(props: {
+  scope: string | null | undefined;
   surfaces: readonly RightPanelSurface[];
   selectedIds: readonly string[];
   onClearSelection: () => void;
@@ -1028,11 +1030,18 @@ function SortableTabList(props: {
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const mounted = useRef(false);
+  const panelDrag = useRef<ReturnType<typeof trackPanelDrag>>(null);
+  const finishPanelDrag = (commit: boolean) => {
+    const finish = panelDrag.current;
+    panelDrag.current = null;
+    return finish?.(commit);
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the document-level pointer sensor can finish after this list unmounts
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      panelDrag.current?.(false);
     };
   }, []);
   const surfaceIds = props.surfaces.map((surface) => surface.id);
@@ -1042,7 +1051,7 @@ function SortableTabList(props: {
     selectedIds.length,
   );
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
-    if (!mounted.current || !over) return;
+    if (finishPanelDrag(true) || !mounted.current || !over) return;
     const activeId = String(active.id);
     const targetId = String(over.id);
     const movingIds = selectedIds.includes(activeId) ? selectedIds : [activeId];
@@ -1053,7 +1062,10 @@ function SortableTabList(props: {
       sensors={sensors}
       collisionDetection={closestCenter}
       modifiers={TAB_DRAG_MODIFIERS}
-      onDragStart={({ active }) => {
+      onDragCancel={() => finishPanelDrag(false)}
+      onDragStart={({ active, activatorEvent }) => {
+        const owner = props.scope && parseScopedThreadKey(props.scope);
+        if (owner) panelDrag.current = trackPanelDrag(activatorEvent, owner, String(active.id));
         if (mounted.current && !selectedIds.includes(String(active.id))) props.onClearSelection();
       }}
       onDragEnd={handleDragEnd}
@@ -1812,6 +1824,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             <div className="flex h-full w-max min-w-full items-center gap-1 in-data-dragging-selection:overflow-x-clip">
               <SortableTabList
                 key={props.selectionScope}
+                scope={props.selectionScope}
                 surfaces={props.surfaces}
                 selectedIds={selectedIds}
                 onClearSelection={clearSelection}

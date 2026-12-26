@@ -2,7 +2,7 @@ import { mSource, msg } from "gt-react";
 import { create } from "zustand";
 import { randomUUID } from "~/lib/utils";
 
-export const MARKDOWN_NOTES_STORAGE_KEY = "t3code:markdown-notes:v1";
+const MARKDOWN_NOTES_STORAGE_KEY = "t3code:markdown-notes:v1";
 
 export type MarkdownEditorViewMode = "edit" | "split" | "preview";
 

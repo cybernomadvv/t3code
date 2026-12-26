@@ -192,6 +192,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { WorkspacePanelContext } from "~/plugins/workspaceHost";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -1319,9 +1320,14 @@ export default function ChatView(props: ChatViewProps) {
   const storedRightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
+  const workspaceHost = use(WorkspacePanelContext);
+  const pane = embedded || poppedOut ? null : workspaceHost;
+  const paneSurface = pane?.surfaceId
+    ? storedRightPanelState.surfaces.find((item) => item.id === pane.surfaceId)
+    : null;
   const rightPanelState = poppedOut
     ? withoutConversationSurfaces(storedRightPanelState)
-    : storedRightPanelState;
+    : (pane?.docked(storedRightPanelState) ?? storedRightPanelState);
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const activeRightPanelSurface = rightPanelState.isOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
@@ -1332,7 +1338,7 @@ export default function ChatView(props: ChatViewProps) {
     selectThreadPreviewMiniPlayer(state.byThreadKey, activeThreadRef),
   );
   const panelTerminalIds = new Set(
-    rightPanelState.surfaces.flatMap((surface) =>
+    storedRightPanelState.surfaces.flatMap((surface) =>
       surface.kind === "terminal" ? surface.terminalIds : [],
     ),
   );
@@ -1358,7 +1364,8 @@ export default function ChatView(props: ChatViewProps) {
   const renderedRightPanelState =
     rightPanelPresence.value !== null && poppedOut
       ? withoutConversationSurfaces(rightPanelPresence.value)
-      : rightPanelPresence.value;
+      : rightPanelPresence.value &&
+        (pane?.docked(rightPanelPresence.value) ?? rightPanelPresence.value);
   const renderedRightPanelSurfaces = renderedRightPanelState?.surfaces ?? [];
   const renderedRightPanelSurface =
     renderedRightPanelSurfaces.find(
@@ -2534,6 +2541,7 @@ export default function ChatView(props: ChatViewProps) {
   } = useRightPanelSurfaceClose({
     threadRef: activeThreadRef,
     terminalLabelsById: activeTerminalLabelsById,
+    visibleSurfaces: rightPanelState.surfaces,
   });
   const closeRightPanelSurfaceStable = closeRightPanelSurface;
   const persistThreadSettingsForNextTurn = async (input: {
@@ -4073,13 +4081,13 @@ export default function ChatView(props: ChatViewProps) {
 
   const rightPanelContent = activeThreadRef ? (
     <ThreadRightPanelSurfaceContent
-      surface={renderedRightPanelSurface}
-      surfaces={renderedRightPanelSurfaces}
-      activeSurfaceId={activeRightPanelSurface?.id ?? null}
+      surface={paneSurface ?? renderedRightPanelSurface}
+      surfaces={paneSurface ? [paneSurface] : renderedRightPanelSurfaces}
+      activeSurfaceId={paneSurface?.id ?? activeRightPanelSurface?.id ?? null}
       threadRef={activeThreadRef}
       serverThreadRef={routeKind === "server" ? routeThreadRef : null}
       environmentId={activeThread.environmentId}
-      visible={rightPanelOpen}
+      visible={!!paneSurface || rightPanelOpen}
       composerDraftTarget={composerDraftTarget}
       keybindings={keybindings}
       previewScripts={activeProject ? activeProjectScripts : undefined}
@@ -5056,7 +5064,7 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      {pane?.surfaceId ? rightPanelContent : content}
     </FileMetadataThreadProvider>
   );
 }

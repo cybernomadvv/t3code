@@ -12,6 +12,7 @@ import {
   endThreadContextDrag,
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
+import { workspaceDrag } from "~/plugins/workspaceHost";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { useAtomValue } from "@effect/atom-react";
@@ -2105,6 +2106,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const scroll = dragScrollRef.current;
     dragScrollRef.current = null;
     endThreadContextDrag();
+    workspaceDrag()?.cancel();
     showFolderMoveTarget(null);
     if (started) {
       listMotionRef.current?.release(scroll && !scroll.outside ? scroll.labelHeight : 0);
@@ -2203,6 +2205,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const folderMove = contextDrag ? null : resolveFolderMove(point);
     showFolderMoveTarget(folderMove?.row ?? null);
     if (!contextDrag) {
+      workspaceDrag()?.cancel();
       if (scroll?.outside) {
         scroll.outside = false;
         scroll.viewport.scrollTop = scroll.top + scroll.labelHeight;
@@ -2225,6 +2228,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       groupDragThreads(dragKey)[0]?.group?.name ||
       (threadRef && readThreadShell(threadRef)?.title.trim()) ||
       gt`Thread`;
+    if (threadRef && threads.length === 1)
+      workspaceDrag()?.move({ source: "sidebar", ref: threadRef, surfaceId: null }, point);
     moveThreadContextDragGhost(point, { title, count: threads.length });
     return true;
   };
@@ -2241,7 +2246,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     if (!pointerOutsideThreadList(point)) return false;
     restoreDragScroll();
-    dropThreadContext(point, contextDragThreads());
+    const threads = contextDragThreads();
+    if (
+      threads.length === 1 &&
+      workspaceDrag()?.drop({ source: "sidebar", ref: threads[0]!, surfaceId: null }, point)
+    )
+      return true;
+    dropThreadContext(point, threads);
     return true;
   };
   // useSensor memoizes options identity; fresh options rebuild DndContext and every sortable row.

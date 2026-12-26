@@ -9,8 +9,8 @@ import type {
   T3PluginApi,
 } from "./types";
 
-export const PLUGINS_ENABLED_STORAGE_KEY = "t3code:plugins:enabled:v1";
-export const PLUGINS_SAFE_MODE_STORAGE_KEY = "t3code:plugins:safe-mode:v1";
+const PLUGINS_ENABLED_STORAGE_KEY = "t3code:plugins:enabled:v1";
+const PLUGINS_SAFE_MODE_STORAGE_KEY = "t3code:plugins:safe-mode:v1";
 
 function getWindowStorage(): Storage | null {
   return typeof window !== "undefined" && window.localStorage !== undefined
@@ -99,6 +99,7 @@ function createPluginStorage(pluginId: string): PluginStorage {
 
 const EMPTY_SLOTS: Record<PluginSlotName, readonly RegisteredSlotEntry[]> = {
   "sidebar.left": [],
+  "workspace.layout": [],
   "workspace.top": [],
   "workspace.overlay": [],
   "settings.panel": [],

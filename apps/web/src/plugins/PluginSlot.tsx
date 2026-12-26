@@ -5,6 +5,7 @@ import type { PluginSlotContext, PluginSlotName } from "./types";
 interface PluginErrorBoundaryProps {
   readonly pluginId: string;
   readonly children: ReactNode;
+  readonly fallback?: ReactNode;
 }
 
 interface PluginErrorBoundaryState {
@@ -29,7 +30,7 @@ export class PluginErrorBoundary extends Component<
 
   override render(): ReactNode {
     if (this.state.hasError) {
-      return null;
+      return this.props.fallback ?? null;
     }
     return this.props.children;
   }
@@ -38,20 +39,22 @@ export class PluginErrorBoundary extends Component<
 export function PluginSlot({
   name,
   context = {},
+  children,
 }: {
   readonly name: PluginSlotName;
   readonly context?: PluginSlotContext;
+  readonly children?: ReactNode;
 }) {
   const entries = usePluginManagerStore((state) => state.slots[name]);
   if (entries.length === 0) {
-    return null;
+    return children ?? null;
   }
   return (
     <>
-      {entries.map((entry) => {
+      {(name === "workspace.layout" ? entries.slice(0, 1) : entries).map((entry) => {
         const PluginComponent = entry.component;
         return (
-          <PluginErrorBoundary key={entry.key} pluginId={entry.pluginId}>
+          <PluginErrorBoundary key={entry.key} pluginId={entry.pluginId} fallback={children}>
             <PluginComponent {...context} />
           </PluginErrorBoundary>
         );

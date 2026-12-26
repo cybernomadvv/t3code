@@ -1,14 +1,17 @@
+import type { ThreadRouteTarget } from "~/threadRoutes";
 import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
 
 export type PluginSlotName =
   | "sidebar.left"
+  | "workspace.layout"
   | "workspace.top"
   | "workspace.overlay"
   | "settings.panel";
 
 export interface PluginSlotContext {
   readonly hidden?: boolean;
+  readonly target?: ThreadRouteTarget;
   readonly closeMobileSidebar?: () => void;
 }
 

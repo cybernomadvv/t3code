@@ -38,6 +38,7 @@ import { useStableCallback } from "./useStableCallback";
 export function useRightPanelSurfaceClose(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly terminalLabelsById: ReadonlyMap<string, string>;
+  readonly visibleSurfaces?: readonly RightPanelSurface[];
 }) {
   const m = useMessages();
   const { threadRef, terminalLabelsById } = input;
@@ -51,7 +52,8 @@ export function useRightPanelSurfaceClose(input: {
   const terminalActions = useThreadTerminalActions(threadRef);
   const storeCloseTerminal = useTerminalUiStateStore((state) => state.closeTerminal);
   const surfaces = useRightPanelStore(
-    (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces,
+    (state) =>
+      input.visibleSurfaces ?? selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces,
   );
 
   const releaseSurfaceResources = (ref: ScopedThreadRef, surface: RightPanelSurface) => {

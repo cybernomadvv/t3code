@@ -1,340 +1,481 @@
+import { useRightPanelSurfaceClose } from "~/hooks/useRightPanelSurfaceClose";
 import {
-  closestCenter,
   DndContext,
+  DragOverlay,
   PointerSensor,
   useSensor,
   useSensors,
-  type DragEndEvent,
+  type DragMoveEvent,
 } from "@dnd-kit/core";
-import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
-import { horizontalListSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-import { useLocation, useMatches, useNavigate } from "@tanstack/react-router";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { FileText, MessageSquare, Plus, X } from "lucide-react";
+import {
+  scopeProjectRef,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { Button } from "~/components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { readThreadShell } from "~/state/entities";
-import { resolveThreadRouteTarget } from "~/threadRoutes";
+import { PanelRight, Plus } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ThreadRouteView } from "../ThreadRouteView";
+import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { readNewThreadProjectRef } from "~/lib/newThreadProject";
 import { cn } from "~/lib/utils";
-import { useWorkspaceTabsStore, type WorkspaceTab } from "./workspaceTabsStore";
+import {
+  registerWorkspaceDrag,
+  WorkspacePanelContext,
+  type Point,
+  type WorkspaceDrag,
+} from "~/plugins/workspaceHost";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
+import { readThreadShell, useQuietThreadShellSelector } from "~/state/entities";
+import { buildThreadRouteParams, type ThreadRouteTarget } from "~/threadRoutes";
+import { WorkspaceLayout } from "./WorkspaceLayout";
+import { Tab, TabLabel } from "./WorkspaceTab";
+import {
+  activePane,
+  dockedPanel,
+  dropZone,
+  focus,
+  followRoute,
+  hasContent,
+  leaves,
+  loadWorkspace,
+  MAX_PANES,
+  place,
+  removeTabs,
+  saveWorkspace,
+  selection,
+  workspaceTab,
+  type Pane,
+  type Workspace,
+  type WorkspaceTab,
+  type Zone,
+} from "./workspaceTabsStore";
 
-interface SortableWorkspaceTabProps {
-  readonly tab: WorkspaceTab;
-  readonly isActive: boolean;
-  readonly hasOtherTabs: boolean;
-  readonly hasTabsToRight: boolean;
-  readonly onActivate: () => void;
-  readonly onClose: () => void;
-  readonly onCloseOthers: () => void;
-  readonly onCloseToRight: () => void;
-}
-
-function SortableWorkspaceTab({
-  tab,
-  isActive,
-  hasOtherTabs,
-  hasTabsToRight,
-  onActivate,
-  onClose,
-  onCloseOthers,
-  onCloseToRight,
-}: SortableWorkspaceTabProps) {
-  const gt = useGT();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [menuPoint, setMenuPoint] = useState({ x: 0, y: 0 });
-
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: tab.id,
-  });
-
-  const style = {
-    transform: CSS.Translate.toString(transform),
-    transition,
-  };
-
-  const handleAuxClick = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (event.button === 1) {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    }
-  };
-
-  const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setMenuPoint({ x: event.clientX, y: event.clientY });
-    setMenuOpen(true);
-  };
-
-  return (
-    <>
-      <div
-        ref={setNodeRef}
-        style={style}
-        {...attributes}
-        {...listeners}
-        data-workspace-tab={tab.id}
-        onAuxClick={handleAuxClick}
-        onContextMenu={handleContextMenu}
-        className={cn(
-          "group relative flex h-7 max-w-[200px] min-w-[84px] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs select-none [-webkit-app-region:no-drag] transition-colors",
-          isActive
-            ? "border-border/80 bg-background font-medium text-foreground shadow-2xs"
-            : "border-transparent bg-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-          isDragging && "z-20 cursor-grabbing opacity-85 shadow-md",
-        )}
-      >
-        <button
-          type="button"
-          className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left"
-          onClick={onActivate}
-        >
-          {tab.kind === "notes" ? (
-            <FileText className="size-3.5 shrink-0 opacity-75" />
-          ) : (
-            <MessageSquare className="size-3.5 shrink-0 opacity-75" />
-          )}
-          <span className="truncate">{tab.title}</span>
-        </button>
-
-        <button
-          type="button"
-          aria-label={gt`Close tab`}
-          className={cn(
-            "rounded p-0.5 transition-opacity hover:bg-muted",
-            isActive
-              ? "opacity-70 hover:opacity-100"
-              : "opacity-0 group-hover:opacity-70 hover:!opacity-100",
-          )}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            onClose();
-          }}
-        >
-          <X className="size-3" />
-        </button>
-      </div>
-
-      <Menu open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
-        <MenuTrigger
-          render={
-            <button
-              type="button"
-              aria-hidden
-              tabIndex={-1}
-              className="pointer-events-none fixed size-px opacity-0"
-              style={{ left: menuPoint.x, top: menuPoint.y }}
-            />
-          }
-        />
-        <MenuPopup side="bottom" align="start" sideOffset={4}>
-          <MenuItem onClick={onClose}>{gt`Close Tab`}</MenuItem>
-          {hasOtherTabs ? (
-            <MenuItem onClick={onCloseOthers}>{gt`Close Other Tabs`}</MenuItem>
-          ) : null}
-          {hasTabsToRight ? (
-            <>
-              <MenuSeparator />
-              <MenuItem onClick={onCloseToRight}>{gt`Close Tabs to the Right`}</MenuItem>
-            </>
-          ) : null}
-        </MenuPopup>
-      </Menu>
-    </>
-  );
-}
-
-export function WorkspaceTabBar({ hidden = false }: { readonly hidden?: boolean }) {
-  const gt = useGT();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const matches = useMatches();
-
-  const tabs = useWorkspaceTabsStore((state) => state.tabs);
-  const activeTabId = useWorkspaceTabsStore((state) => state.activeTabId);
-  const openOrActivateTab = useWorkspaceTabsStore((state) => state.openOrActivateTab);
-  const closeTab = useWorkspaceTabsStore((state) => state.closeTab);
-  const closeOtherTabs = useWorkspaceTabsStore((state) => state.closeOtherTabs);
-  const closeTabsToRight = useWorkspaceTabsStore((state) => state.closeTabsToRight);
-  const reorderTabs = useWorkspaceTabsStore((state) => state.reorderTabs);
-
-  const lastParams = (matches.at(-1)?.params ?? {}) as Partial<
-    Record<"environmentId" | "threadId" | "draftId", string>
-  >;
-
-  const notesTabTitle = gt`Markdown Notes`;
-  const newThreadTabTitle = gt`New Thread`;
-  const defaultThreadTabTitle = gt`Thread`;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the external workspace-tabs store in sync with TanStack Router location changes
-  useEffect(() => {
-    const pathname = location.pathname;
-    if (pathname === "/notes" || pathname === "/notes/") {
-      openOrActivateTab({
-        id: "notes",
-        kind: "notes",
-        title: notesTabTitle,
-        path: "/notes",
-      });
-      return;
-    }
-
-    const target = resolveThreadRouteTarget(lastParams);
-    if (!target) return;
-
-    if (target.kind === "server") {
-      const shell = readThreadShell(target.threadRef);
-      const title = shell?.title?.trim() || defaultThreadTabTitle;
-      openOrActivateTab({
-        id: `thread:${target.threadRef.environmentId}:${target.threadRef.threadId}`,
-        kind: "thread",
-        environmentId: target.threadRef.environmentId,
-        threadId: target.threadRef.threadId,
-        title,
-        path: pathname,
-      });
-    } else if (target.kind === "draft") {
-      openOrActivateTab({
-        id: `draft:${target.draftId}`,
-        kind: "draft",
-        draftId: target.draftId,
-        title: newThreadTabTitle,
-        path: pathname,
-      });
-    }
-  }, [
-    defaultThreadTabTitle,
-    lastParams,
-    location.pathname,
-    newThreadTabTitle,
-    notesTabTitle,
-    openOrActivateTab,
-  ]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors live thread title renames from the entity registry into persisted workspace tabs
-  useEffect(() => {
-    const updateTabTitle = useWorkspaceTabsStore.getState().updateTabTitle;
-    for (const tab of tabs) {
-      if (tab.kind !== "thread") continue;
-      const shell = readThreadShell(
-        scopeThreadRef(EnvironmentId.make(tab.environmentId), ThreadId.make(tab.threadId)),
-      );
-      const liveTitle = shell?.title?.trim();
-      if (liveTitle && liveTitle !== tab.title) {
-        updateTabTitle(tab.id, liveTitle);
-      }
-    }
-  }, [tabs]);
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: { distance: 5 },
-    }),
-  );
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-    reorderTabs(String(active.id), String(over.id));
-  };
-
-  if (hidden || tabs.length === 0) {
-    return null;
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    workspaceSurface?: string;
   }
+}
 
+interface Landing {
+  pane: string;
+  zone: Zone;
+  over?: string | undefined;
+}
+function hitTest(
+  point: Point,
+  panes: Pane[],
+  source: "sidebar" | "panel" | "workspace",
+  tab: WorkspaceTab,
+): Landing | "panel" | null {
+  const element = document.elementFromPoint(point.x, point.y);
+  if (!element) return null;
+  if (element.closest('[data-workspace-area="panel"], [data-workspace-return]'))
+    return source === "workspace" && tab.surfaceId ? "panel" : null;
+  if (source === "sidebar" && element.closest("[data-thread-context-drop]")) return null;
+  const host = element.closest<HTMLElement>("[data-workspace-pane]");
+  const pane = panes.find((item) => item.id === host?.dataset.workspacePane);
+  if (!host || !pane) return null;
+  const bounds = host.getBoundingClientRect();
+  const onStrip = element.closest("[data-workspace-tab-bar]");
+  const over = element.closest<HTMLElement>("[data-workspace-tab]")?.dataset.workspaceTab;
+  const onlyTab = pane.tabs.length === 1 && pane.tabs[0]?.id === tab.id && !pane.temporary;
+  const zone =
+    onStrip || onlyTab
+      ? "center"
+      : dropZone(
+          (point.x - bounds.left) / bounds.width,
+          (point.y - bounds.top) / bounds.height,
+          panes.length,
+        );
+  const sorting = source === "workspace" && pane.tabs.some((item) => item.id === tab.id);
+  return { pane: pane.id, zone, over: panes.length < MAX_PANES || sorting ? over : undefined };
+}
+function pointer(event: DragMoveEvent): Point {
+  const start = event.activatorEvent as PointerEvent;
+  return { x: start.clientX + event.delta.x, y: start.clientY + event.delta.y };
+}
+function routeFor(tab: WorkspaceTab): ThreadRouteTarget {
+  const draftId = tab.surfaceId && useComposerDraftStore.getState().getDraftIdByRef(tab.ref);
+  return draftId ? { kind: "draft", draftId } : { kind: "server", threadRef: tab.ref };
+}
+function paneTarget(pane: Pane) {
+  const tab = selection(pane);
+  return tab ? routeFor(tab) : pane.temporary;
+}
+function paneRef(pane: Pane) {
+  const tab = selection(pane);
+  if (tab) return tab.ref;
+  const target = pane.temporary;
+  if (target?.kind === "server") return target.threadRef;
+  const draft = target && useComposerDraftStore.getState().getDraftSession(target.draftId);
+  return draft ? scopeThreadRef(draft.environmentId, draft.threadId) : null;
+}
+function panelIds(tabs: WorkspaceTab[], key: string | null) {
+  return tabs.flatMap((tab) =>
+    tab.surfaceId && scopedThreadKey(tab.ref) === key ? [tab.surfaceId] : [],
+  );
+}
+function DropPreview({ zone }: { zone: Zone | null }) {
+  const gt = useGT();
   return (
     <div
-      data-workspace-tab-bar=""
-      className="flex h-9 shrink-0 items-center gap-1 border-b border-border/70 bg-muted/20 px-2"
+      data-workspace-drop={zone ?? undefined}
+      className={cn(
+        "pointer-events-none absolute inset-1 z-30 flex items-center justify-center rounded-lg border border-primary/60 bg-primary/10 transition-[inset,opacity,scale] duration-150 motion-reduce:transition-none",
+        !zone && "scale-95 opacity-0",
+        zone === "left" && "right-1/2",
+        zone === "right" && "left-1/2",
+        zone === "top" && "bottom-1/2",
+        zone === "bottom" && "top-1/2",
+      )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          modifiers={[restrictToHorizontalAxis]}
-          onDragEnd={handleDragEnd}
-        >
-          <SortableContext
-            items={tabs.map((tab) => tab.id)}
-            strategy={horizontalListSortingStrategy}
-          >
-            {tabs.map((tab, index) => (
-              <SortableWorkspaceTab
-                key={tab.id}
-                tab={tab}
-                isActive={tab.id === activeTabId}
-                hasOtherTabs={tabs.length > 1}
-                hasTabsToRight={index < tabs.length - 1}
-                onActivate={() => {
-                  void navigate({ to: tab.path });
-                }}
-                onClose={() => {
-                  const nextPath = closeTab(tab.id);
-                  if (nextPath !== null) {
-                    void navigate({ to: nextPath });
-                  }
-                }}
-                onCloseOthers={() => {
-                  closeOtherTabs(tab.id);
-                  if (tab.id !== activeTabId) {
-                    void navigate({ to: tab.path });
-                  }
-                }}
-                onCloseToRight={() => {
-                  closeTabsToRight(tab.id);
-                }}
-              />
-            ))}
-          </SortableContext>
-        </DndContext>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost-muted"
-                size="icon-xs"
-                className="size-6 shrink-0 [-webkit-app-region:no-drag]"
-                aria-label={gt`New thread tab`}
-                onClick={() => void navigate({ to: "/new" })}
-              />
-            }
-          >
-            <Plus className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipPopup side="bottom" sideOffset={4}>
-            {gt`New thread`}
-          </TooltipPopup>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost-muted"
-                size="icon-xs"
-                className="size-6 shrink-0 [-webkit-app-region:no-drag]"
-                aria-label={gt`Open Markdown notes`}
-                onClick={() => void navigate({ to: "/notes" })}
-              />
-            }
-          >
-            <FileText className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipPopup side="bottom" sideOffset={4}>
-            {gt`Markdown Notes`}
-          </TooltipPopup>
-        </Tooltip>
-      </div>
+      {zone === "center" ? (
+        <span className="rounded-md border bg-popover px-3 py-1.5 text-xs text-popover-foreground shadow-sm">{gt`Add to this pane`}</span>
+      ) : null}
     </div>
+  );
+}
+type CloseRegistry = React.RefObject<Map<string, (ids: Set<string>) => void>>;
+function PanelCloseHandler({ tab, registry }: { tab: WorkspaceTab; registry: CloseRegistry }) {
+  const { closeSelectedSurfaces } = useRightPanelSurfaceClose({
+    threadRef: tab.ref,
+    terminalLabelsById: new Map(),
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- route close requests through the native owner even when the tab is not the visible pane
+  useLayoutEffect(() => {
+    const key = scopedThreadKey(tab.ref);
+    const handlers = registry.current;
+    handlers.set(key, (ids) => {
+      const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, tab.ref);
+      closeSelectedSurfaces(
+        panel.surfaces.filter((item) => ids.has(workspaceTab(tab.ref, item.id).id)),
+      );
+    });
+    return () => {
+      handlers.delete(key);
+    };
+  }, [registry, tab, closeSelectedSurfaces]);
+  return null;
+}
+export function WorkspaceTabBar({
+  target,
+  hidden,
+}: {
+  target: ThreadRouteTarget;
+  hidden: boolean;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const startThread = useNewThreadHandler();
+  const surfaceKey = useLocation({ select: (location) => location.state.workspaceSurface });
+  const eligible = useQuietThreadShellSelector(
+    target.kind === "server" ? target.threadRef : null,
+    hasContent,
+  );
+  const route = JSON.stringify([
+    target.kind === "server" ? scopedThreadKey(target.threadRef) : target.draftId,
+    eligible,
+    surfaceKey,
+  ]);
+  const [previous, setPrevious] = useState<string | null>(null);
+  const [state, setState] = useState(loadWorkspace);
+  if (!hidden && route !== previous) {
+    setPrevious(route);
+    setState(followRoute(state, target, eligible, surfaceKey));
+  }
+  const panes = leaves(state.root);
+  const tabs = panes.flatMap((item) => item.tabs);
+  const detached = tabs.filter((tab) => tab.surfaceId !== null);
+  const closeRegistry = useRef(new Map<string, (ids: Set<string>) => void>());
+  const owners = new Map(detached.map((tab) => [scopedThreadKey(tab.ref), tab]));
+  const [landing, setLanding] = useState<Landing | "panel" | null>(null);
+  const [dragging, setDragging] = useState<WorkspaceTab | null>(null);
+  const [ghost, setGhost] = useState<{ tab: WorkspaceTab; point: Point } | null>(null);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persist committed layout changes without writing storage on every resize event
+  useEffect(() => {
+    const timer = window.setTimeout(() => saveWorkspace(state), 150);
+    const save = () => saveWorkspace(state);
+    window.addEventListener("pagehide", save);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pagehide", save);
+    };
+  }, [state]);
+  const commit = (next: Workspace) => {
+    setState(next);
+    const active = activePane(next);
+    const current = selection(active);
+    const nextTarget = paneTarget(active);
+    const history = current?.surfaceId ? { workspaceSurface: current.id } : {};
+    if (nextTarget?.kind === "server") {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(nextTarget.threadRef),
+        state: history,
+      });
+    } else if (nextTarget?.kind === "draft") {
+      void navigate({
+        to: "/draft/$draftId",
+        params: { draftId: nextTarget.draftId },
+        state: history,
+      });
+    } else {
+      saveWorkspace(next);
+      void navigate({ to: "/" });
+    }
+  };
+  const missingSurface = useRightPanelStore((panels) =>
+    detached.some(
+      (tab) =>
+        !selectThreadRightPanelState(panels.byThreadKey, tab.ref).surfaces.some(
+          (item) => item.id === tab.surfaceId,
+        ),
+    ),
+  );
+  const prune = useStableCallback(() => {
+    const { byThreadKey } = useRightPanelStore.getState();
+    let next = state;
+    for (const pane of panes) {
+      const missing = pane.tabs.filter(
+        (tab) =>
+          tab.surfaceId &&
+          !selectThreadRightPanelState(byThreadKey, tab.ref).surfaces.some(
+            (surface) => surface.id === tab.surfaceId,
+          ),
+      );
+      if (missing.length) next = removeTabs(next, pane, new Set(missing.map((tab) => tab.id)));
+    }
+    if (next !== state) {
+      if (
+        next.active !== state.active ||
+        selection(activePane(next)) !== selection(activePane(state))
+      )
+        commit(next);
+      else setState(next);
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native panel actions may close a terminal, preview or side chat from inside its content
+  useEffect(() => {
+    if (missingSurface) prune();
+  }, [missingSurface, prune]);
+  const cancel = () => {
+    setLanding(null);
+    setDragging(null);
+    setGhost(null);
+  };
+  const drop = (tab: WorkspaceTab, destination: ReturnType<typeof hitTest>) => {
+    if (!destination) return false;
+    const store = useRightPanelStore.getState();
+    if (destination === "panel") {
+      const source = panes.find((pane) => pane.tabs.some((item) => item.id === tab.id));
+      if (!source || !tab.surfaceId) return false;
+      const without = removeTabs(state, source, new Set([tab.id]));
+      store.activateSurface(tab.ref, tab.surfaceId);
+      const owner = routeFor(tab);
+      commit(
+        followRoute(
+          without,
+          owner,
+          owner.kind === "server" && hasContent(readThreadShell(tab.ref)),
+        ),
+      );
+      return true;
+    }
+    if (!tab.surfaceId && !hasContent(readThreadShell(tab.ref))) return false;
+    const next = place(state, tab, destination.pane, destination.zone, destination.over);
+    if (tab.surfaceId && !detached.some((item) => item.id === tab.id)) {
+      const original = selectThreadRightPanelState(store.byThreadKey, tab.ref);
+      const surface = original.surfaces.find((item) => item.id === tab.surfaceId);
+      if (!surface) return false;
+      if (surface.kind === "file" && !surface.attachment)
+        store.keepFile(tab.ref, surface.relativePath);
+      const docked = dockedPanel(original, panelIds([...detached, tab], scopedThreadKey(tab.ref)));
+      if (docked.activeSurfaceId) store.activateSurface(tab.ref, docked.activeSurfaceId);
+      else store.close(tab.ref);
+    }
+    commit(next);
+    return true;
+  };
+  const moveExternal = useStableCallback((drag: WorkspaceDrag, point: Point) => {
+    const tab = workspaceTab(drag.ref, drag.surfaceId);
+    const next = hitTest(point, panes, drag.source, tab);
+    setLanding(next);
+    setGhost(drag.source === "panel" && next ? { tab, point } : null);
+  });
+  const dropExternal = useStableCallback((drag: WorkspaceDrag, point: Point) => {
+    const tab = workspaceTab(drag.ref, drag.surfaceId);
+    return drop(tab, hitTest(point, panes, drag.source, tab));
+  });
+  const cancelExternal = useStableCallback(cancel);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- connect the sidebar and panel's independent native sensors only while this slot is mounted
+  useLayoutEffect(
+    () =>
+      hidden
+        ? undefined
+        : registerWorkspaceDrag({ move: moveExternal, drop: dropExternal, cancel: cancelExternal }),
+    [hidden, moveExternal, dropExternal, cancelExternal],
+  );
+  const renderPane = (pane: Pane) => {
+    const active = pane.id === state.active;
+    const view = paneTarget(pane);
+    const ref = paneRef(pane);
+    const surfaceId = selection(pane)?.surfaceId ?? null;
+    const ids = panelIds(detached, ref && scopedThreadKey(ref));
+    const preview = landing && landing !== "panel" && landing.pane === pane.id ? landing : null;
+    const switchTo = () => {
+      if (!active) commit(focus(state, pane));
+    };
+    const newThread = () => {
+      setState(focus(state, pane));
+      const owner = ref && readThreadShell(ref);
+      if (owner)
+        void startThread(
+          readNewThreadProjectRef(scopeProjectRef(owner.environmentId, owner.projectId)),
+        );
+      else void navigate({ to: "/" });
+    };
+    const close = (closing: string[]) => {
+      const ids = new Set(closing);
+      const closingTabs = pane.tabs.filter((tab) => ids.has(tab.id));
+      const surfaceOwners = new Set(
+        closingTabs.filter((item) => item.surfaceId).map((item) => scopedThreadKey(item.ref)),
+      );
+      for (const key of surfaceOwners) closeRegistry.current.get(key)?.(ids);
+      const chats = new Set(closingTabs.filter((item) => !item.surfaceId).map((item) => item.id));
+      if (!chats.size) return;
+      const next = removeTabs(state, pane, chats);
+      if (active && (!pane.selected || chats.has(pane.selected))) commit(next);
+      else setState(next);
+    };
+    return (
+      <section
+        data-workspace-pane={pane.id}
+        className={cn(
+          "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+          panes.length > 1 && active && "ring-1 ring-primary/30 ring-inset",
+        )}
+      >
+        {!hidden && (panes.length > 1 || (pane.selected && pane.tabs.length)) ? (
+          <div
+            data-workspace-tab-bar=""
+            className={cn(
+              "flex h-9 shrink-0 items-center gap-1 border-b bg-muted/20 px-2 [-webkit-app-region:no-drag]",
+              active && "bg-muted/50",
+              panes.length === 1 && "not-has-[[data-workspace-tab]]:hidden",
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+              {pane.tabs.map((tab) => (
+                <Tab
+                  key={tab.id}
+                  tab={tab}
+                  pane={pane}
+                  onActivate={() => commit(focus(state, pane, tab))}
+                  onClose={close}
+                  over={preview?.over === tab.id}
+                />
+              ))}
+            </div>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Create thread in this pane`}
+                    onClick={newThread}
+                  />
+                }
+              >
+                <Plus className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">{gt`New thread`}</TooltipPopup>
+            </Tooltip>
+            <div className="h-full flex-1" onPointerDown={switchTo} />
+          </div>
+        ) : null}
+        <div
+          onPointerDownCapture={switchTo}
+          onFocusCapture={(event) => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+              switchTo();
+          }}
+          className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden [&>main]:h-full!"
+        >
+          {view ? (
+            <WorkspacePanelContext
+              value={{ surfaceId, docked: (panel) => dockedPanel(panel, ids) }}
+            >
+              <ThreadRouteView
+                target={view}
+                background={hidden}
+                inactive={!active || !!surfaceId}
+              />
+            </WorkspacePanelContext>
+          ) : null}
+        </div>
+        <DropPreview zone={preview && !preview.over ? preview.zone : null} />
+      </section>
+    );
+  };
+  return (
+    <DndContext
+      sensors={sensors}
+      autoScroll={false}
+      onDragStart={({ active }) => setDragging(active.data.current?.tab)}
+      onDragMove={(event) => {
+        if (dragging) setLanding(hitTest(pointer(event), panes, "workspace", dragging));
+      }}
+      onDragEnd={(event) => {
+        if (dragging) drop(dragging, hitTest(pointer(event), panes, "workspace", dragging));
+        cancel();
+      }}
+      onDragCancel={cancel}
+    >
+      {Array.from(owners, ([key, tab]) => (
+        <PanelCloseHandler key={key} registry={closeRegistry} tab={tab} />
+      ))}
+      <WorkspaceLayout
+        root={state.root}
+        onChange={(root) => setState({ ...state, root })}
+        renderPane={renderPane}
+      />
+      {dragging?.surfaceId ? (
+        <div
+          data-workspace-return=""
+          className={cn(
+            "absolute inset-y-0 right-0 z-40 flex w-12 items-center justify-center border-l bg-muted/80 text-muted-foreground",
+            landing === "panel" && "bg-accent text-accent-foreground",
+          )}
+        >
+          <PanelRight className="size-5" />
+        </div>
+      ) : null}
+      {createPortal(
+        <DragOverlay dropAnimation={null} className="pointer-events-none opacity-85">
+          {dragging ? <TabLabel tab={dragging} overlay /> : null}
+        </DragOverlay>,
+        document.body,
+      )}
+      {ghost
+        ? createPortal(
+            <div
+              className="pointer-events-none fixed z-50 opacity-85"
+              style={{ left: ghost.point.x + 10, top: ghost.point.y + 10 }}
+            >
+              <TabLabel tab={ghost.tab} overlay />
+            </div>,
+            document.body,
+          )
+        : null}
+    </DndContext>
   );
 }

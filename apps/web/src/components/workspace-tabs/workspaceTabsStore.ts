@@ -1,180 +1,292 @@
-import { create } from "zustand";
-import { reorderById } from "~/components/markdown-notes/markdownNotesStore";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadRightPanelState } from "~/rightPanelStore";
+import type { ThreadRouteTarget } from "~/threadRoutes";
 
-export const WORKSPACE_TABS_STORAGE_KEY = "t3code:workspace-tabs:v1";
-
-export type WorkspaceTab =
-  | {
-      readonly id: `thread:${string}:${string}`;
-      readonly kind: "thread";
-      readonly environmentId: string;
-      readonly threadId: string;
-      readonly title: string;
-      readonly path: string;
+const STORAGE_KEY = "t3code:workspace-tabs:v2";
+export const MAX_PANES = 4;
+export type Zone = "left" | "right" | "top" | "bottom" | "center";
+export interface WorkspaceTab {
+  readonly id: string;
+  readonly ref: ScopedThreadRef;
+  readonly surfaceId: string | null;
+}
+export interface Pane {
+  readonly kind: "pane";
+  readonly id: string;
+  readonly tabs: readonly WorkspaceTab[];
+  readonly selected: string | null;
+  readonly temporary: ThreadRouteTarget | null;
+}
+export interface Split {
+  readonly kind: "split";
+  readonly axis: "x" | "y";
+  readonly ratio: number;
+  readonly first: Layout;
+  readonly second: Layout;
+}
+export type Layout = Pane | Split;
+export interface Workspace {
+  readonly root: Layout;
+  readonly active: string;
+}
+export function workspaceTab(ref: ScopedThreadRef, surfaceId: string | null = null): WorkspaceTab {
+  return { id: JSON.stringify([scopedThreadKey(ref), surfaceId]), ref, surfaceId };
+}
+export function hasContent(
+  shell: Pick<
+    EnvironmentThreadShell,
+    "title" | "latestUserMessageAt" | "latestRun" | "deletedAt" | "archivedAt"
+  > | null,
+) {
+  const title = shell?.title.trim();
+  return (
+    !!shell &&
+    !!title &&
+    !/^new thread$/i.test(title) &&
+    shell.deletedAt == null &&
+    shell.archivedAt == null &&
+    (shell.latestUserMessageAt != null || shell.latestRun != null)
+  );
+}
+export function emptyWorkspace(): Workspace {
+  return {
+    active: "0",
+    root: { kind: "pane", id: "0", tabs: [], selected: null, temporary: null },
+  };
+}
+export function leaves(root: Layout): Pane[] {
+  return root.kind === "pane" ? [root] : [...leaves(root.first), ...leaves(root.second)];
+}
+export function activePane(state: Workspace) {
+  return leaves(state.root).find((item) => item.id === state.active)!;
+}
+export function selection(pane: Pane) {
+  return pane.tabs.find((tab) => tab.id === pane.selected);
+}
+export function replaceNode(root: Layout, node: Layout, next: Layout | null): Layout | null {
+  if (root === node) return next;
+  if (root.kind === "pane") return root;
+  const first = replaceNode(root.first, node, next);
+  const second = replaceNode(root.second, node, next);
+  if (!first || !second) return first ?? second;
+  return first === root.first && second === root.second ? root : { ...root, first, second };
+}
+export function focus(state: Workspace, pane: Pane, tab?: WorkspaceTab): Workspace {
+  const next = tab ? { ...pane, selected: tab.id, temporary: null } : pane;
+  return { active: pane.id, root: replaceNode(state.root, pane, next)! };
+}
+export function followRoute(
+  state: Workspace,
+  target: ThreadRouteTarget,
+  eligible: boolean,
+  surfaceKey?: string,
+): Workspace {
+  const pane = activePane(state);
+  if (surfaceKey) {
+    for (const item of leaves(state.root)) {
+      const tab = item.tabs.find((candidate) => candidate.id === surfaceKey);
+      if (tab) return focus(state, item, tab);
     }
-  | {
-      readonly id: `draft:${string}`;
-      readonly kind: "draft";
-      readonly draftId: string;
-      readonly title: string;
-      readonly path: string;
-    }
-  | {
-      readonly id: "notes";
-      readonly kind: "notes";
-      readonly title: string;
-      readonly path: "/notes";
+  }
+  if (target.kind === "draft") {
+    const existing = leaves(state.root).find(
+      (item) => item.temporary?.kind === "draft" && item.temporary.draftId === target.draftId,
+    );
+    if (existing) return focus(state, existing);
+  }
+  if (target.kind === "draft" || !eligible) {
+    return {
+      ...state,
+      root: replaceNode(state.root, pane, { ...pane, temporary: target, selected: null })!,
     };
-
-interface PersistedWorkspaceTabs {
-  readonly tabs: readonly WorkspaceTab[];
-  readonly activeTabId: string | null;
-}
-
-function getWindowStorage(): Storage | null {
-  return typeof window !== "undefined" && window.localStorage !== undefined
-    ? window.localStorage
-    : null;
-}
-
-function isValidTab(entry: unknown): entry is WorkspaceTab {
-  if (entry === null || typeof entry !== "object") return false;
-  const record = entry as Record<string, unknown>;
-  if (
-    typeof record.id !== "string" ||
-    typeof record.title !== "string" ||
-    typeof record.path !== "string"
-  ) {
-    return false;
   }
-  if (record.kind === "notes") return record.id === "notes" && record.path === "/notes";
-  if (record.kind === "draft") return typeof record.draftId === "string";
-  if (record.kind === "thread") {
-    return typeof record.environmentId === "string" && typeof record.threadId === "string";
+  const tab = workspaceTab(target.threadRef);
+  const owner = leaves(state.root).find((item) => item.tabs.some((entry) => entry.id === tab.id));
+  return owner ? focus(state, owner, tab) : place(state, tab, pane.id, "center");
+}
+export function removeTabs(state: Workspace, pane: Pane, ids: ReadonlySet<string>): Workspace {
+  const tabs = pane.tabs.filter((item) => !ids.has(item.id));
+  if (tabs.length === pane.tabs.length) return state;
+  const index = pane.tabs.findIndex((item) => item.id === pane.selected);
+  const selected =
+    pane.selected && ids.has(pane.selected)
+      ? (tabs[Math.min(index, tabs.length - 1)]?.id ?? null)
+      : pane.selected;
+  const replacement = tabs.length ? { ...pane, tabs, selected } : null;
+  const root = replaceNode(state.root, pane, replacement);
+  if (!root) return emptyWorkspace();
+  const remaining = leaves(root);
+  const active = remaining.some((item) => item.id === state.active)
+    ? state.active
+    : remaining[0]!.id;
+  return { root, active };
+}
+export function place(
+  state: Workspace,
+  tab: WorkspaceTab,
+  target: string,
+  zone: Zone,
+  over?: string,
+): Workspace {
+  const panes = leaves(state.root);
+  const destination = panes.find((pane) => pane.id === target);
+  if (!destination) return state;
+  const source = panes.find((pane) => pane.tabs.some((item) => item.id === tab.id));
+  const split =
+    zone !== "center" &&
+    panes.length < MAX_PANES &&
+    (destination.tabs.length > (destination === source ? 1 : 0) || destination.temporary !== null);
+  if (destination === source && !split) {
+    if (!over || over === tab.id) return focus(state, destination, tab);
+    const tabs = destination.tabs.filter((item) => item.id !== tab.id);
+    const index = destination.tabs.findIndex((item) => item.id === over);
+    tabs.splice(index < 0 ? tabs.length : index, 0, tab);
+    return { ...state, root: replaceNode(state.root, destination, { ...destination, tabs })! };
   }
-  return false;
+  const without =
+    source === destination && source.temporary && source.tabs.length === 1
+      ? {
+          ...state,
+          root: replaceNode(state.root, source, { ...source, tabs: [], selected: null })!,
+        }
+      : source
+        ? removeTabs(state, source, new Set([tab.id]))
+        : state;
+  const pane = leaves(without.root).find((item) => item.id === target)!;
+  if (!split) {
+    const tabs = [...pane.tabs];
+    const index = tabs.findIndex((item) => item.id === over);
+    tabs.splice(index < 0 ? tabs.length : index, 0, tab);
+    return {
+      active: target,
+      root: replaceNode(without.root, pane, { ...pane, tabs, selected: tab.id, temporary: null })!,
+    };
+  }
+  const id = String(
+    Array.from({ length: MAX_PANES }, (_, i) => i).find(
+      (i) => !panes.some((p) => p.id === String(i)),
+    ),
+  );
+  const added: Pane = { kind: "pane", id, tabs: [tab], selected: tab.id, temporary: null };
+  const before = zone === "left" || zone === "top";
+  return {
+    active: id,
+    root: replaceNode(without.root, pane, {
+      kind: "split",
+      axis: zone === "left" || zone === "right" ? "x" : "y",
+      ratio: 0.5,
+      first: before ? added : pane,
+      second: before ? pane : added,
+    })!,
+  };
+}
+export function dropZone(x: number, y: number, count: number): Zone {
+  if (count >= MAX_PANES) return "center";
+  const nearest = Math.min(x, 1 - x, y, 1 - y);
+  if (nearest > 0.25) return "center";
+  return nearest === x ? "left" : nearest === 1 - x ? "right" : nearest === y ? "top" : "bottom";
 }
 
-function readPersistedState(): PersistedWorkspaceTabs {
+// RightPanel keeps ownership of live sessions, pending file edits and close handlers while undocked.
+export function dockedPanel(panel: ThreadRightPanelState, detached: readonly string[]) {
+  if (!detached.length) return panel;
+  const surfaces = panel.surfaces.filter((surface) => !detached.includes(surface.id));
+  if (surfaces.length === panel.surfaces.length) return panel;
+  const activeSurfaceId =
+    surfaces.find((item) => item.id === panel.activeSurfaceId)?.id ?? surfaces[0]?.id ?? null;
+  return { ...panel, surfaces, activeSurfaceId };
+}
+
+export function saveWorkspace(state: Workspace) {
   try {
-    const raw = getWindowStorage()?.getItem(WORKSPACE_TABS_STORAGE_KEY);
-    if (!raw) return { tabs: [], activeTabId: null };
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { tabs: [], activeTabId: null };
-    }
-    const record = parsed as Record<string, unknown>;
-    const tabs = Array.isArray(record.tabs) ? record.tabs.filter(isValidTab) : [];
-    const activeTabId =
-      typeof record.activeTabId === "string" && tabs.some((tab) => tab.id === record.activeTabId)
-        ? record.activeTabId
-        : (tabs[0]?.id ?? null);
-    return { tabs, activeTabId };
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify(state, (key, value) => (key === "temporary" ? null : value)),
+    );
   } catch {
-    return { tabs: [], activeTabId: null };
+    /* Storage can be unavailable in private windows. */
   }
 }
-
-function persistState(state: PersistedWorkspaceTabs): void {
+export function loadWorkspace(): Workspace {
   try {
-    getWindowStorage()?.setItem(WORKSPACE_TABS_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage quota or private-mode errors.
-  }
-}
-
-interface WorkspaceTabsStoreState {
-  readonly tabs: readonly WorkspaceTab[];
-  readonly activeTabId: string | null;
-  readonly openOrActivateTab: (tab: WorkspaceTab) => void;
-  readonly updateTabTitle: (tabId: string, title: string) => void;
-  /** Closes a tab and returns the path to navigate to if the closed tab was active. */
-  readonly closeTab: (tabId: string) => string | null;
-  readonly closeOtherTabs: (tabId: string) => void;
-  readonly closeTabsToRight: (tabId: string) => void;
-  readonly reorderTabs: (activeId: string, overId: string) => void;
-}
-
-const initialState = readPersistedState();
-
-export const useWorkspaceTabsStore = create<WorkspaceTabsStoreState>((set, get) => ({
-  tabs: initialState.tabs,
-  activeTabId: initialState.activeTabId,
-
-  openOrActivateTab: (tab) => {
-    const current = get();
-    const existingIndex = current.tabs.findIndex((candidate) => candidate.id === tab.id);
-    let nextTabs: readonly WorkspaceTab[];
-    if (existingIndex === -1) {
-      nextTabs = [...current.tabs, tab];
-    } else {
-      const existing = current.tabs[existingIndex]!;
-      if (
-        existing.title === tab.title &&
-        existing.path === tab.path &&
-        current.activeTabId === tab.id
-      ) {
-        return;
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      const old = JSON.parse(localStorage.getItem("t3code:workspace-tabs:v1") ?? "null");
+      let state = emptyWorkspace();
+      for (const entry of old?.tabs ?? []) {
+        if (
+          entry?.kind === "thread" &&
+          typeof entry.environmentId === "string" &&
+          typeof entry.threadId === "string"
+        ) {
+          state = place(
+            state,
+            workspaceTab(
+              scopeThreadRef(
+                EnvironmentId.make(entry.environmentId),
+                ThreadId.make(entry.threadId),
+              ),
+            ),
+            "0",
+            "center",
+          );
+        }
       }
-      nextTabs = current.tabs.map((candidate, index) =>
-        index === existingIndex ? tab : candidate,
-      );
+      return state;
     }
-    const nextState = { tabs: nextTabs, activeTabId: tab.id };
-    persistState(nextState);
-    set(nextState);
-  },
-
-  updateTabTitle: (tabId, title) => {
-    const current = get();
-    const existing = current.tabs.find((tab) => tab.id === tabId);
-    if (!existing || existing.title === title) return;
-    const nextTabs = current.tabs.map((tab) => (tab.id === tabId ? { ...tab, title } : tab));
-    persistState({ tabs: nextTabs, activeTabId: current.activeTabId });
-    set({ tabs: nextTabs });
-  },
-
-  closeTab: (tabId) => {
-    const current = get();
-    const index = current.tabs.findIndex((tab) => tab.id === tabId);
-    if (index === -1) return null;
-    const nextTabs = current.tabs.filter((tab) => tab.id !== tabId);
-    const wasActive = current.activeTabId === tabId;
-    const neighbor = wasActive ? (nextTabs[Math.min(index, nextTabs.length - 1)] ?? null) : null;
-    const nextActiveTabId = wasActive ? (neighbor?.id ?? null) : current.activeTabId;
-    const nextState = { tabs: nextTabs, activeTabId: nextActiveTabId };
-    persistState(nextState);
-    set(nextState);
-    if (!wasActive) return null;
-    return neighbor?.path ?? "/";
-  },
-
-  closeOtherTabs: (tabId) => {
-    const current = get();
-    const kept = current.tabs.find((tab) => tab.id === tabId);
-    if (!kept) return;
-    const nextState = { tabs: [kept], activeTabId: kept.id };
-    persistState(nextState);
-    set(nextState);
-  },
-
-  closeTabsToRight: (tabId) => {
-    const current = get();
-    const index = current.tabs.findIndex((tab) => tab.id === tabId);
-    if (index === -1) return;
-    const nextTabs = current.tabs.slice(0, index + 1);
-    const nextActiveTabId = nextTabs.some((tab) => tab.id === current.activeTabId)
-      ? current.activeTabId
-      : tabId;
-    const nextState = { tabs: nextTabs, activeTabId: nextActiveTabId };
-    persistState(nextState);
-    set(nextState);
-  },
-
-  reorderTabs: (activeId, overId) => {
-    const current = get();
-    const nextTabs = reorderById(current.tabs, activeId, overId);
-    persistState({ tabs: nextTabs, activeTabId: current.activeTabId });
-    set({ tabs: nextTabs });
-  },
-}));
+    const saved: Workspace = JSON.parse(raw);
+    const seen = new Set<string>();
+    const paneIds = new Set<string>();
+    function read(node: Layout, depth: number): Layout | null {
+      if (depth >= MAX_PANES) throw new Error("Invalid pane depth");
+      if (node.kind === "split" && (node.axis === "x" || node.axis === "y")) {
+        const first = read(node.first, depth + 1);
+        const second = read(node.second, depth + 1);
+        if (!first || !second) return first ?? second;
+        return {
+          kind: "split",
+          axis: node.axis,
+          ratio: node.ratio > 0 && node.ratio < 1 ? Number(node.ratio) : 0.5,
+          first,
+          second,
+        };
+      }
+      if (node.kind !== "pane" || !/^[0-3]$/.test(node.id) || paneIds.has(node.id))
+        throw new Error("Invalid pane");
+      paneIds.add(node.id);
+      const tabs: WorkspaceTab[] = [];
+      for (const item of node.tabs) {
+        const [key, surface] = JSON.parse(item.id);
+        const ref = typeof key === "string" ? parseScopedThreadKey(key) : null;
+        if (!ref || !(surface === null || typeof surface === "string")) continue;
+        const tab = workspaceTab(ref, surface);
+        if (!seen.has(tab.id)) tabs.push(tab);
+        seen.add(tab.id);
+      }
+      if (!tabs.length) return null;
+      return {
+        kind: "pane",
+        id: node.id,
+        tabs,
+        selected: tabs.find((item) => item.id === node.selected)?.id ?? tabs[0]!.id,
+        temporary: null,
+      };
+    }
+    const root = read(saved.root, 0);
+    if (root)
+      return {
+        root,
+        active: leaves(root).find((pane) => pane.id === saved.active)?.id ?? leaves(root)[0]!.id,
+      };
+  } catch {
+    /* Ignore malformed or unavailable storage. */
+  }
+  return emptyWorkspace();
+}

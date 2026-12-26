@@ -21,7 +21,9 @@ function ChatRouteLayout() {
           <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
         ) : null}
         {shownTarget ? (
-          <ThreadRouteView target={shownTarget} background={modalOpen} />
+          <PluginSlot name="workspace.layout" context={{ target: shownTarget, hidden: modalOpen }}>
+            <ThreadRouteView target={shownTarget} background={modalOpen} />
+          </PluginSlot>
         ) : modalOpen ? (
           <SidebarInset className="h-dvh" />
         ) : (

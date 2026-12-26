@@ -8,9 +8,9 @@ import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelSto
 import { resolveThreadRouteRef } from "~/threadRoutes";
 import type { PluginRightPanelRenderContext, PluginSlotContext, T3Plugin } from "../types";
 
-export const MARKDOWN_EDITOR_PLUGIN_ID = "markdown-editor";
-export const MARKDOWN_EDITOR_SURFACE_ID = "markdown";
-export const MARKDOWN_EDITOR_FULL_SURFACE_ID: `plugin:${string}` = `plugin:${MARKDOWN_EDITOR_PLUGIN_ID}:${MARKDOWN_EDITOR_SURFACE_ID}`;
+const MARKDOWN_EDITOR_PLUGIN_ID = "markdown-editor";
+const MARKDOWN_EDITOR_SURFACE_ID = "markdown";
+const MARKDOWN_EDITOR_FULL_SURFACE_ID: `plugin:${string}` = `plugin:${MARKDOWN_EDITOR_PLUGIN_ID}:${MARKDOWN_EDITOR_SURFACE_ID}`;
 
 function MarkdownSidebarTrigger({ closeMobileSidebar }: PluginSlotContext) {
   const gt = useGT();
