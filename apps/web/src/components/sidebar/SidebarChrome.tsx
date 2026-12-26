@@ -43,6 +43,7 @@ import {
   useSidebarMobile,
 } from "../ui/sidebar";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
+import { PluginSlot } from "../../plugins/PluginSlot";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
@@ -359,6 +360,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Wrapped 2026`}
             onClick={handleWrappedClick}
           />
+          <PluginSlot name="sidebar.left" context={{ closeMobileSidebar }} />
         </>
       )}
       <SidebarThreadUndoNotice />

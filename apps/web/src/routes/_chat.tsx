@@ -7,26 +7,30 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
+import { PluginSlot } from "../plugins/PluginSlot";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   return (
-    <>
-      {shownTarget?.kind === "server" && !modalOpen ? (
-        <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
-      ) : null}
-      {shownTarget ? (
-        <ThreadRouteView target={shownTarget} background={modalOpen} />
-      ) : modalOpen ? (
-        <SidebarInset className="h-dvh" />
-      ) : (
-        <Outlet />
-      )}
-      {modalOpen ? <Outlet /> : null}
-      <GlobalVoiceInputIndicator hidden={modalOpen} />
-    </>
+    <div className="flex h-dvh min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <PluginSlot name="workspace.top" context={{ hidden: modalOpen }} />
+      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden [&>main]:!h-full">
+        {shownTarget?.kind === "server" && !modalOpen ? (
+          <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
+        ) : null}
+        {shownTarget ? (
+          <ThreadRouteView target={shownTarget} background={modalOpen} />
+        ) : modalOpen ? (
+          <SidebarInset className="h-dvh" />
+        ) : (
+          <Outlet />
+        )}
+        {modalOpen ? <Outlet /> : null}
+        <GlobalVoiceInputIndicator hidden={modalOpen} />
+      </div>
+    </div>
   );
 }
 

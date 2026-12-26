@@ -25,6 +25,8 @@ import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachine
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
+import { PluginSlot } from "../plugins/PluginSlot";
+import { bootstrapBuiltinPlugins } from "../plugins/builtin";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
@@ -158,6 +160,7 @@ function RootRouteNotFoundView() {
 }
 
 function RootRouteView() {
+  bootstrapBuiltinPlugins();
   useBroadcastMode(window);
   // Above every branch: app services raise toasts for the whole page, so the surface they write to
   // must not unmount when the root switches branches (for example /welcome to the app shell).
@@ -237,6 +240,7 @@ function RootRouteBranch() {
       </AppSidebarLayout>
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
       <ThreadPopoutHost />
+      <PluginSlot name="workspace.overlay" />
     </CommandPalette>
   );
 

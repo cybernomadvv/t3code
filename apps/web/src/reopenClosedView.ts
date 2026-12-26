@@ -176,6 +176,9 @@ function reopenPanelTab(
       break;
     case "workflow-run":
       return false;
+    case "plugin":
+      panels.openPluginSurface(ref, surface.pluginId, surface.surfaceId);
+      break;
     default:
       panels.open(ref, surface.kind);
   }

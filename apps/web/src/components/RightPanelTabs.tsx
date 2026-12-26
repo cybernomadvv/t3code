@@ -51,6 +51,7 @@ import {
   Globe2,
   MessagesSquare,
   Plus,
+  Puzzle,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -128,6 +129,8 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { getRegisteredRightPanelSurface, usePluginManagerStore } from "~/plugins/pluginManager";
+import type { RegisteredRightPanelSurface } from "~/plugins/types";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -176,6 +179,7 @@ export interface RightPanelTabsProps {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  onAddPluginSurface?: ((pluginId: string, surfaceId: string) => void) | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -371,6 +375,8 @@ function RightPanelEmptyState(props: {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  onAddPluginSurface?: ((pluginId: string, surfaceId: string) => void) | undefined;
+  pluginSurfaces?: readonly RegisteredRightPanelSurface[];
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -426,6 +432,16 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.diff),
       onClick: props.onAddDiff,
     },
+    ...(props.onAddPluginSurface && props.pluginSurfaces
+      ? props.pluginSurfaces.map((pluginSurface) => ({
+          label: pluginSurface.label,
+          icon: pluginSurface.icon,
+          shortcut: pluginSurface.shortcut ?? "",
+          available: true,
+          disabledReason: "",
+          onClick: () => props.onAddPluginSurface?.(pluginSurface.pluginId, pluginSurface.id),
+        }))
+      : []),
     {
       label: msg("Pull request"),
       icon: PullRequestGlyph.pullRequest,
@@ -690,6 +706,10 @@ function surfaceTitle(
       return resolve(msg("Thread"));
     case "workflow-run":
       return surface.title;
+    case "plugin": {
+      const contribution = getRegisteredRightPanelSurface(surface.id);
+      return contribution?.label ?? surface.surfaceId;
+    }
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {
@@ -759,6 +779,11 @@ function SurfaceIcon({
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
       return <FileDiff className="size-3 shrink-0" />;
+    case "plugin": {
+      const contribution = getRegisteredRightPanelSurface(surface.id);
+      const Icon = contribution?.icon ?? Puzzle;
+      return <Icon className="size-3 shrink-0" />;
+    }
     case "files":
       return <Files className="size-3 shrink-0" />;
     case "file":
@@ -1367,6 +1392,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     });
   };
 
+  const pluginSurfaces = usePluginManagerStore((state) => state.rightPanelSurfaces);
   const addSurfaceActions = [
     {
       label: msg("Browser"),
@@ -1400,6 +1426,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.diff),
       onClick: props.onAddDiff,
     },
+    ...(props.onAddPluginSurface
+      ? pluginSurfaces.map((pluginSurface) => ({
+          label: pluginSurface.label,
+          icon: pluginSurface.icon,
+          shortcut: pluginSurface.shortcut ?? "",
+          available: true,
+          disabledReason: "",
+          onClick: () => props.onAddPluginSurface?.(pluginSurface.pluginId, pluginSurface.id),
+        }))
+      : []),
     {
       label: msg("Pull request"),
       icon: PullRequestGlyph.pullRequest,
@@ -1993,6 +2029,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddTerminal={props.onAddTerminal}
             onAddDiff={props.onAddDiff}
             onAddFiles={props.onAddFiles}
+            onAddPluginSurface={props.onAddPluginSurface}
+            pluginSurfaces={pluginSurfaces}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}

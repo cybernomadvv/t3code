@@ -34,6 +34,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "plugin",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -123,6 +124,12 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
+    }
+  | {
+      id: `plugin:${string}`;
+      kind: "plugin";
+      pluginId: string;
+      surfaceId: string;
     };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
@@ -214,9 +221,17 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "plugin"
     >,
   ) => void;
+  openPluginSurface: (ref: ScopedThreadRef, pluginId: string, surfaceId: string) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
@@ -351,6 +366,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "plugin"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -1185,6 +1201,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }
             return upsertSurface(current, singletonSurface(kind));
           }),
+        ),
+      openPluginSurface: (ref, pluginId, surfaceId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, {
+              id: `plugin:${pluginId}:${surfaceId}`,
+              kind: "plugin",
+              pluginId,
+              surfaceId,
+            }),
+          ),
         ),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>

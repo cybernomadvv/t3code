@@ -12,6 +12,9 @@ import type {
 } from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
+import { PluginErrorBoundary } from "../../plugins/PluginSlot";
+import { usePluginManagerStore } from "../../plugins/pluginManager";
+import { Button } from "../ui/button";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
@@ -457,5 +460,50 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
     case "files":
     case "file":
       return null;
+    case "plugin":
+      return (
+        <PluginRightPanelSurfaceHost
+          pluginId={surface.pluginId}
+          fullSurfaceId={surface.id}
+          cwd={props.files.workspaceRoot}
+        />
+      );
   }
+}
+
+function PluginRightPanelSurfaceHost({
+  pluginId,
+  fullSurfaceId,
+  cwd,
+}: {
+  readonly pluginId: string;
+  readonly fullSurfaceId: `plugin:${string}`;
+  readonly cwd: string | undefined;
+}) {
+  const gt = useGT();
+  const contribution = usePluginManagerStore((state) =>
+    state.rightPanelSurfaces.find((item) => item.fullSurfaceId === fullSurfaceId),
+  );
+  const plugin = usePluginManagerStore((state) => state.plugins[pluginId]);
+  const enablePlugin = usePluginManagerStore((state) => state.enablePlugin);
+
+  if (!contribution) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
+        <p>{gt`This plugin is currently disabled.`}</p>
+        {plugin ? (
+          <Button type="button" size="sm" variant="outline" onClick={() => enablePlugin(pluginId)}>
+            {gt`Enable ${plugin.name}`}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
+
+  const SurfaceComponent = contribution.render;
+  return (
+    <PluginErrorBoundary pluginId={pluginId}>
+      <SurfaceComponent cwd={cwd} />
+    </PluginErrorBoundary>
+  );
 }

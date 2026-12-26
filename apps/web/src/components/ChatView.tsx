@@ -4987,6 +4987,11 @@ export default function ChatView(props: ChatViewProps) {
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}
+          onAddPluginSurface={(pluginId, surfaceId) => {
+            if (activeThreadRef) {
+              useRightPanelStore.getState().openPluginSurface(activeThreadRef, pluginId, surfaceId);
+            }
+          }}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
