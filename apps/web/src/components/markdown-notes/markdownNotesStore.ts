@@ -10,7 +10,17 @@ export interface MarkdownNote {
   readonly id: string;
   readonly title: string;
   readonly content: string;
+  readonly savePath?: string;
   readonly updatedAt: number;
+}
+
+export function sanitizeNoteFileName(title: string): string {
+  const cleaned = title
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, "_")
+    .replace(/\.+$/, "");
+  const base = cleaned.length > 0 ? cleaned : "note";
+  return /\.md$/i.test(base) ? base : `${base}.md`;
 }
 
 interface PersistedMarkdownNotes {
@@ -78,15 +88,27 @@ function readPersistedState(): PersistedMarkdownNotes {
     }
     const record = parsed as Record<string, unknown>;
     const notes = Array.isArray(record.notes)
-      ? record.notes.filter(
-          (entry): entry is MarkdownNote =>
-            entry !== null &&
-            typeof entry === "object" &&
-            typeof (entry as Record<string, unknown>).id === "string" &&
-            typeof (entry as Record<string, unknown>).title === "string" &&
-            typeof (entry as Record<string, unknown>).content === "string" &&
-            typeof (entry as Record<string, unknown>).updatedAt === "number",
-        )
+      ? record.notes
+          .filter(
+            (entry): entry is MarkdownNote =>
+              entry !== null &&
+              typeof entry === "object" &&
+              typeof (entry as Record<string, unknown>).id === "string" &&
+              typeof (entry as Record<string, unknown>).title === "string" &&
+              typeof (entry as Record<string, unknown>).content === "string" &&
+              typeof (entry as Record<string, unknown>).updatedAt === "number",
+          )
+          .map((entry) => {
+            const rawPath = entry.savePath;
+            return typeof rawPath === "string" && rawPath.trim().length > 0
+              ? { ...entry, savePath: rawPath.trim() }
+              : {
+                  id: entry.id,
+                  title: entry.title,
+                  content: entry.content,
+                  updatedAt: entry.updatedAt,
+                };
+          })
       : [];
     const safeNotes = notes.length > 0 ? notes : [createDefaultNote(1, "")];
     const activeNoteId =
@@ -114,9 +136,16 @@ interface MarkdownNotesStoreState {
   readonly notes: readonly MarkdownNote[];
   readonly activeNoteId: string | null;
   readonly viewMode: MarkdownEditorViewMode;
-  readonly createNote: (initial?: { title?: string; content?: string }) => MarkdownNote;
+  readonly createNote: (initial?: {
+    title?: string;
+    content?: string;
+    savePath?: string;
+  }) => MarkdownNote;
   readonly selectNote: (noteId: string) => void;
-  readonly updateNote: (noteId: string, patch: { title?: string; content?: string }) => void;
+  readonly updateNote: (
+    noteId: string,
+    patch: { title?: string; content?: string; savePath?: string | null },
+  ) => void;
   readonly closeNote: (noteId: string) => void;
   readonly closeOtherNotes: (noteId: string) => void;
   readonly closeNotesToRight: (noteId: string) => void;
@@ -134,10 +163,12 @@ export const useMarkdownNotesStore = create<MarkdownNotesStoreState>((set, get) 
 
   createNote: (initial) => {
     const current = get();
+    const trimmedSavePath = initial?.savePath?.trim();
     const note: MarkdownNote = {
       id: randomUUID(),
       title: initial?.title?.trim() || mSource(msg`Note ${{ index: current.notes.length + 1 }}`),
       content: initial?.content ?? "",
+      ...(trimmedSavePath ? { savePath: trimmedSavePath } : {}),
       updatedAt: Date.now(),
     };
     const nextNotes = [...current.notes, note];
@@ -166,16 +197,22 @@ export const useMarkdownNotesStore = create<MarkdownNotesStoreState>((set, get) 
 
   updateNote: (noteId, patch) => {
     const current = get();
-    const nextNotes = current.notes.map((note) =>
-      note.id === noteId
-        ? {
-            ...note,
-            title: patch.title !== undefined ? patch.title : note.title,
-            content: patch.content !== undefined ? patch.content : note.content,
-            updatedAt: Date.now(),
-          }
-        : note,
-    );
+    const nextNotes = current.notes.map((note) => {
+      if (note.id !== noteId) return note;
+      const nextSavePath =
+        patch.savePath === undefined
+          ? note.savePath
+          : patch.savePath === null || patch.savePath.trim().length === 0
+            ? undefined
+            : patch.savePath.trim();
+      return {
+        id: note.id,
+        title: patch.title !== undefined ? patch.title : note.title,
+        content: patch.content !== undefined ? patch.content : note.content,
+        ...(nextSavePath !== undefined ? { savePath: nextSavePath } : {}),
+        updatedAt: Date.now(),
+      };
+    });
     const nextState = {
       notes: nextNotes,
       activeNoteId: current.activeNoteId,
@@ -245,6 +282,7 @@ export const useMarkdownNotesStore = create<MarkdownNotesStoreState>((set, get) 
       id: randomUUID(),
       title: mSource(msg`${{ title: source.title }} (Copy)`),
       content: source.content,
+      ...(source.savePath ? { savePath: source.savePath } : {}),
       updatedAt: Date.now(),
     };
     const nextNotes = [

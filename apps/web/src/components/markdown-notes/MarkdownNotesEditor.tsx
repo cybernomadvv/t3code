@@ -19,6 +19,7 @@ import {
   Eye,
   FileCode2,
   FileText,
+  FolderOpen,
   Heading2,
   Italic,
   Link2,
@@ -27,9 +28,11 @@ import {
   Pencil,
   Plus,
   Quote,
+  Save,
   Upload,
   X,
 } from "lucide-react";
+import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import {
   useRef,
@@ -40,9 +43,17 @@ import {
 } from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
+import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { projectEnvironment } from "~/state/projects";
+import { useAtomCommand } from "~/state/use-atom-command";
 import {
+  sanitizeNoteFileName,
   useMarkdownNotesStore,
   type MarkdownEditorViewMode,
   type MarkdownNote,
@@ -52,22 +63,38 @@ interface SortableNoteTabProps {
   readonly note: MarkdownNote;
   readonly isActive: boolean;
   readonly canClose: boolean;
+  readonly hasOtherNotes: boolean;
+  readonly hasNotesToRight: boolean;
   readonly onSelect: () => void;
   readonly onClose: () => void;
+  readonly onCloseOthers: () => void;
+  readonly onCloseToRight: () => void;
+  readonly onDuplicate: () => void;
   readonly onRename: (title: string) => void;
+  readonly onEditSavePath: () => void;
+  readonly onSaveToDisk: () => void;
 }
 
 function SortableNoteTab({
   note,
   isActive,
   canClose,
+  hasOtherNotes,
+  hasNotesToRight,
   onSelect,
   onClose,
+  onCloseOthers,
+  onCloseToRight,
+  onDuplicate,
   onRename,
+  onEditSavePath,
+  onSaveToDisk,
 }: SortableNoteTabProps) {
   const gt = useGT();
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(note.title);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPoint, setMenuPoint] = useState({ x: 0, y: 0 });
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: note.id,
@@ -77,6 +104,11 @@ function SortableNoteTab({
   const style = {
     transform: CSS.Translate.toString(transform),
     transition,
+  };
+
+  const startRename = () => {
+    setDraftTitle(note.title);
+    setEditing(true);
   };
 
   const commitRename = () => {
@@ -97,74 +129,136 @@ function SortableNoteTab({
     }
   };
 
+  const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenuPoint({ x: event.clientX, y: event.clientY });
+    setMenuOpen(true);
+  };
+
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      {...attributes}
-      {...listeners}
-      data-markdown-note-tab={note.id}
-      onAuxClick={handleAuxClick}
-      className={cn(
-        "group relative flex h-7 max-w-[180px] min-w-[72px] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs select-none transition-colors",
-        isActive
-          ? "border-border/80 bg-background font-medium text-foreground shadow-2xs"
-          : "border-transparent bg-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-        isDragging && "z-20 cursor-grabbing opacity-85 shadow-md",
-      )}
-    >
-      <FileText className="size-3.5 shrink-0 opacity-75" />
-      {editing ? (
-        <input
-          type="text"
-          value={draftTitle}
-          autoFocus
-          onChange={(event) => setDraftTitle(event.target.value)}
-          onBlur={commitRename}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              commitRename();
-            } else if (event.key === "Escape") {
-              setDraftTitle(note.title);
-              setEditing(false);
-            }
-          }}
-          className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none"
+    <>
+      <div
+        ref={setNodeRef}
+        style={style}
+        {...attributes}
+        {...listeners}
+        data-markdown-note-tab={note.id}
+        onAuxClick={handleAuxClick}
+        onContextMenu={handleContextMenu}
+        className={cn(
+          "group relative flex h-7 max-w-[180px] min-w-[72px] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs select-none transition-colors",
+          isActive
+            ? "border-border/80 bg-background font-medium text-foreground shadow-2xs"
+            : "border-transparent bg-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+          isDragging && "z-20 cursor-grabbing opacity-85 shadow-md",
+        )}
+      >
+        <FileText className="size-3.5 shrink-0 opacity-75" />
+        {editing ? (
+          <input
+            type="text"
+            value={draftTitle}
+            autoFocus
+            onChange={(event) => setDraftTitle(event.target.value)}
+            onBlur={commitRename}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commitRename();
+              } else if (event.key === "Escape") {
+                setDraftTitle(note.title);
+                setEditing(false);
+              }
+            }}
+            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none"
+          />
+        ) : (
+          <button
+            type="button"
+            className="min-w-0 flex-1 truncate text-left"
+            onClick={onSelect}
+            onDoubleClick={startRename}
+          >
+            {note.title || gt`Untitled`}
+          </button>
+        )}
+        {canClose && !editing ? (
+          <button
+            type="button"
+            aria-label={gt`Close note tab`}
+            className={cn(
+              "rounded p-0.5 transition-opacity hover:bg-muted",
+              isActive
+                ? "opacity-70 hover:opacity-100"
+                : "opacity-0 group-hover:opacity-70 hover:!opacity-100",
+            )}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onClose();
+            }}
+          >
+            <X className="size-3" />
+          </button>
+        ) : null}
+      </div>
+
+      <Menu open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
+        <MenuTrigger
+          render={
+            <button
+              type="button"
+              aria-hidden
+              tabIndex={-1}
+              className="pointer-events-none fixed size-px opacity-0"
+              style={{ left: menuPoint.x, top: menuPoint.y }}
+            />
+          }
         />
-      ) : (
-        <button
-          type="button"
-          className="min-w-0 flex-1 truncate text-left"
-          onClick={onSelect}
-          onDoubleClick={() => {
-            setDraftTitle(note.title);
-            setEditing(true);
-          }}
-        >
-          {note.title || gt`Untitled`}
-        </button>
-      )}
-      {canClose && !editing ? (
-        <button
-          type="button"
-          aria-label={gt`Close note tab`}
-          className={cn(
-            "rounded p-0.5 transition-opacity hover:bg-muted",
-            isActive
-              ? "opacity-70 hover:opacity-100"
-              : "opacity-0 group-hover:opacity-70 hover:!opacity-100",
-          )}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            onClose();
-          }}
-        >
-          <X className="size-3" />
-        </button>
-      ) : null}
-    </div>
+        <MenuPopup side="bottom" align="start" sideOffset={4}>
+          <MenuItem
+            onClick={() => {
+              onSelect();
+              startRename();
+            }}
+          >
+            <Pencil className="size-3.5" />
+            <span>{gt`Rename`}</span>
+          </MenuItem>
+          <MenuItem
+            onClick={() => {
+              onSelect();
+              onEditSavePath();
+            }}
+          >
+            <FolderOpen className="size-3.5" />
+            <span>{gt`Change save path`}</span>
+          </MenuItem>
+          <MenuItem
+            onClick={() => {
+              onSelect();
+              onSaveToDisk();
+            }}
+          >
+            <Save className="size-3.5" />
+            <span>{gt`Save to file`}</span>
+          </MenuItem>
+          <MenuItem onClick={onDuplicate}>
+            <Copy className="size-3.5" />
+            <span>{gt`Duplicate`}</span>
+          </MenuItem>
+          {canClose || hasOtherNotes || hasNotesToRight ? <MenuSeparator /> : null}
+          {canClose ? <MenuItem onClick={onClose}>{gt`Close`}</MenuItem> : null}
+          {hasOtherNotes ? (
+            <MenuItem onClick={onCloseOthers}>{gt`Close Other Tabs`}</MenuItem>
+          ) : null}
+          {hasNotesToRight ? (
+            <MenuItem onClick={onCloseToRight}>{gt`Close Tabs to the Right`}</MenuItem>
+          ) : null}
+        </MenuPopup>
+      </Menu>
+    </>
   );
 }
 
@@ -182,12 +276,23 @@ export function MarkdownNotesEditor({ cwd, className }: MarkdownNotesEditorProps
   const selectNote = useMarkdownNotesStore((state) => state.selectNote);
   const updateNote = useMarkdownNotesStore((state) => state.updateNote);
   const closeNote = useMarkdownNotesStore((state) => state.closeNote);
+  const closeOtherNotes = useMarkdownNotesStore((state) => state.closeOtherNotes);
+  const closeNotesToRight = useMarkdownNotesStore((state) => state.closeNotesToRight);
+  const duplicateNote = useMarkdownNotesStore((state) => state.duplicateNote);
   const reorderNotes = useMarkdownNotesStore((state) => state.reorderNotes);
   const setViewMode = useMarkdownNotesStore((state) => state.setViewMode);
+
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const writeProjectFile = useAtomCommand(projectEnvironment.writeFile, {
+    reportFailure: false,
+  });
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [copied, setCopied] = useState(false);
+  const [editingPathNoteId, setEditingPathNoteId] = useState<string | null>(null);
+  const [draftPath, setDraftPath] = useState("");
+  const [saving, setSaving] = useState(false);
 
   const activeNote = notes.find((note) => note.id === activeNoteId) ?? notes[0] ?? null;
 
@@ -273,7 +378,7 @@ export function MarkdownNotesEditor({ cwd, className }: MarkdownNotesEditorProps
 
   const handleExportMarkdown = () => {
     if (!activeNote) return;
-    const filename = `${(activeNote.title || "note").replace(/[\\/:*?"<>|]/g, "_")}.md`;
+    const filename = sanitizeNoteFileName(activeNote.title);
     const blob = new Blob([activeNote.content], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
@@ -281,6 +386,77 @@ export function MarkdownNotesEditor({ cwd, className }: MarkdownNotesEditorProps
     anchor.download = filename;
     anchor.click();
     URL.revokeObjectURL(url);
+  };
+
+  const openPathEditorForNote = (note: MarkdownNote) => {
+    setDraftPath(note.savePath ?? cwd ?? "");
+    setEditingPathNoteId(note.id);
+  };
+
+  const pickSaveFolderForNote = async (note: MarkdownNote) => {
+    const pickFolder = window.desktopBridge?.pickFolder;
+    if (!pickFolder) {
+      openPathEditorForNote(note);
+      return;
+    }
+    const initialPath = note.savePath ?? cwd;
+    const picked = await pickFolder(initialPath ? { initialPath } : undefined).catch(() => null);
+    if (picked && picked.trim().length > 0) {
+      const normalized = picked.trim();
+      updateNote(note.id, { savePath: normalized });
+      setDraftPath(normalized);
+      setEditingPathNoteId(null);
+      toastManager.add({
+        title: gt`Save path updated`,
+        description: normalized,
+        timeout: 2000,
+      });
+    }
+  };
+
+  const saveNoteToDisk = async (note: MarkdownNote, overrideDir?: string) => {
+    const targetDir = (overrideDir ?? note.savePath ?? "").trim();
+    if (!targetDir) {
+      openPathEditorForNote(note);
+      return;
+    }
+    if (!primaryEnvironmentId) {
+      toastManager.add({
+        title: gt`No connected environment`,
+        description: gt`Connect to an environment to save Markdown files to disk.`,
+        type: "error",
+        timeout: 3000,
+      });
+      return;
+    }
+    const fileName = sanitizeNoteFileName(note.title);
+    setSaving(true);
+    try {
+      const result = await writeProjectFile({
+        environmentId: primaryEnvironmentId,
+        input: {
+          cwd: targetDir,
+          relativePath: fileName,
+          contents: note.content,
+        },
+      });
+      if (result._tag === "Success") {
+        toastManager.add({
+          title: gt`Saved Markdown note`,
+          description: `${targetDir}/${fileName}`,
+          timeout: 2000,
+        });
+      } else {
+        toastManager.add({
+          title: gt`Failed to save Markdown note`,
+          description: gt`Check that the target folder exists and is writable.`,
+          type: "error",
+          timeout: 3500,
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleImportFile = (event: ChangeEvent<HTMLInputElement>) => {
@@ -352,15 +528,24 @@ export function MarkdownNotesEditor({ cwd, className }: MarkdownNotesEditorProps
               items={notes.map((note) => note.id)}
               strategy={horizontalListSortingStrategy}
             >
-              {notes.map((note) => (
+              {notes.map((note, index) => (
                 <SortableNoteTab
                   key={note.id}
                   note={note}
                   isActive={note.id === activeNote?.id}
                   canClose={notes.length > 1}
+                  hasOtherNotes={notes.length > 1}
+                  hasNotesToRight={index < notes.length - 1}
                   onSelect={() => selectNote(note.id)}
                   onClose={() => closeNote(note.id)}
+                  onCloseOthers={() => closeOtherNotes(note.id)}
+                  onCloseToRight={() => closeNotesToRight(note.id)}
+                  onDuplicate={() => {
+                    duplicateNote(note.id);
+                  }}
                   onRename={(title) => updateNote(note.id, { title })}
+                  onEditSavePath={() => openPathEditorForNote(note)}
+                  onSaveToDisk={() => void saveNoteToDisk(note)}
                 />
               ))}
             </SortableContext>
@@ -387,6 +572,61 @@ export function MarkdownNotesEditor({ cwd, className }: MarkdownNotesEditorProps
           </Tooltip>
         </div>
       </div>
+
+      {/* Inline Save Path Editor Bar */}
+      {activeNote && editingPathNoteId === activeNote.id ? (
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 bg-muted/20 px-2.5 py-1.5">
+          <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+          <Input
+            size="sm"
+            value={draftPath}
+            onChange={(event) => setDraftPath(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                const trimmed = draftPath.trim();
+                updateNote(activeNote.id, { savePath: trimmed || null });
+                setEditingPathNoteId(null);
+              } else if (event.key === "Escape") {
+                setEditingPathNoteId(null);
+              }
+            }}
+            placeholder={cwd || gt`Enter folder path...`}
+            aria-label={gt`Note save directory`}
+            className="min-w-0 flex-1"
+          />
+          {isElectron ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void pickSaveFolderForNote(activeNote)}
+            >
+              <T>Browse</T>
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="default"
+            size="xs"
+            onClick={() => {
+              const trimmed = draftPath.trim();
+              updateNote(activeNote.id, { savePath: trimmed || null });
+              setEditingPathNoteId(null);
+            }}
+          >
+            <T>Apply</T>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => setEditingPathNoteId(null)}
+          >
+            <T>Cancel</T>
+          </Button>
+        </div>
+      ) : null}
 
       {/* Formatting Toolbar & View Mode Switcher */}
       {activeNote ? (
@@ -533,8 +773,32 @@ export function MarkdownNotesEditor({ cwd, className }: MarkdownNotesEditorProps
 
       {/* Status Footer */}
       {activeNote ? (
-        <div className="flex h-6 shrink-0 items-center justify-between border-t border-border/60 bg-muted/20 px-3 text-2xs text-muted-foreground tabular-nums">
-          <span className="truncate">{activeNote.title}</span>
+        <div className="flex h-6 shrink-0 items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-3 text-2xs text-muted-foreground tabular-nums">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <button
+              type="button"
+              className="inline-flex min-w-0 items-center gap-1 truncate hover:text-foreground"
+              onClick={() => openPathEditorForNote(activeNote)}
+            >
+              <FolderOpen className="size-3 shrink-0 opacity-75" />
+              <span className="truncate">
+                {activeNote.savePath
+                  ? `${activeNote.savePath}/${sanitizeNoteFileName(activeNote.title)}`
+                  : gt`Set save path...`}
+              </span>
+            </button>
+            {activeNote.savePath ? (
+              <button
+                type="button"
+                disabled={saving}
+                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-foreground hover:bg-accent disabled:opacity-50"
+                onClick={() => void saveNoteToDisk(activeNote)}
+              >
+                <Save className="size-3" />
+                <span>{saving ? gt`Saving...` : gt`Save`}</span>
+              </button>
+            ) : null}
+          </div>
           <div className="flex shrink-0 items-center gap-3">
             <span>
               {wordCount} {wordCount === 1 ? gt`word` : gt`words`}

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
-import { reorderById, useMarkdownNotesStore } from "./markdownNotesStore";
+import { reorderById, sanitizeNoteFileName, useMarkdownNotesStore } from "./markdownNotesStore";
+
+describe("sanitizeNoteFileName", () => {
+  it("sanitizes invalid filename characters and ensures .md suffix", () => {
+    expect(sanitizeNoteFileName("My Note")).toBe("My Note.md");
+    expect(sanitizeNoteFileName("plan.md")).toBe("plan.md");
+    expect(sanitizeNoteFileName("a/b:c*d")).toBe("a_b_c_d.md");
+    expect(sanitizeNoteFileName("   ")).toBe("note.md");
+  });
+});
 
 describe("reorderById", () => {
   it("moves an item to the target position without mutating the source array", () => {
